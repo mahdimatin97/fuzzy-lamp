@@ -537,6 +537,113 @@ void testAutomationTiming() {
     CHECK(appliedAt >= at && appliedAt - at <= 32, "applied at frame %.0f (requested %.0f)", appliedAt, at);
 }
 
+// ============================================================================ Phase 3: tempo/pitch
+
+void testScratchWhilePlaying() {
+    Engine e(SR);
+    e.deck(0).load(sineTrack(SR, 30, 440));
+    e.mixer().setCrossfader(-1);
+    Deck &d = e.deck(0);
+    d.seekSeconds(2.0);
+    d.play();
+    render(e, 0.5);
+    d.scratchBegin();
+    render(e, 0.1);  // hand holds the platter
+    const double held = d.positionSeconds();
+    render(e, 0.3);
+    CHECK(std::fabs(d.positionSeconds() - held) < 0.002, "touching the platter stops the record (%.4f -> %.4f)", held, d.positionSeconds());
+    d.scratchRate(-1.0);
+    Stereo back = render(e, 0.5);
+    CHECK(std::fabs(d.positionSeconds() - (held - 0.5)) < 0.02, "pulling back 1x for 0.5 s rewinds 0.5 s (%.3f)", d.positionSeconds());
+    const double fb = dominantFrequency(back.l.data() + 4800, back.size() - 4800, SR, 300, 600);
+    CHECK(std::fabs(fb - 440) < 2, "backwards at 1x still sounds at 440 Hz (%.1f)", fb);
+    d.scratchRate(2.0);
+    const double p0 = d.positionSeconds();
+    Stereo fwd = render(e, 0.5);
+    CHECK(std::fabs(d.positionSeconds() - (p0 + 1.0)) < 0.03, "forward 2x for 0.5 s advances 1 s (%.3f)", d.positionSeconds() - p0);
+    const double ff = dominantFrequency(fwd.l.data() + 4800, fwd.size() - 4800, SR, 600, 1100);
+    CHECK(std::fabs(ff - 880) < 3, "2x scratch doubles the pitch like vinyl (%.1f)", ff);
+    d.scratchEnd();
+    const double p1 = d.positionSeconds();
+    render(e, 1.0);
+    CHECK(d.playing() && std::fabs(d.positionSeconds() - p1 - 1.0) < 0.02, "release resumes playback at tempo (%.3f s/s)", d.positionSeconds() - p1);
+}
+
+void testScratchWhileStopped() {
+    Engine e(SR);
+    e.deck(0).load(sineTrack(SR, 30, 440));
+    Deck &d = e.deck(0);
+    d.seekSeconds(5.0);
+    d.scratchBegin();
+    d.scratchRate(1.0);
+    render(e, 0.5);
+    CHECK(d.audible() && std::fabs(d.positionSeconds() - 5.5) < 0.02, "scratching a stopped deck moves the audio (%.3f)", d.positionSeconds());
+    d.scratchEnd();
+    render(e, 0.2);
+    CHECK(!d.playing() && std::fabs(d.positionSeconds() - 5.5) < 0.02, "release on a stopped deck stays stopped where the hand left it (%.3f)", d.positionSeconds());
+    d.seekSeconds(0.2);
+    d.scratchBegin();
+    d.scratchRate(-2.0);
+    render(e, 0.5);
+    CHECK(d.positionSeconds() >= 0.0 && d.positionSeconds() < 0.01, "cannot scratch before the start (%.4f)", d.positionSeconds());
+    d.scratchEnd();
+}
+
+void testScratchFromKeyLock() {
+    Engine e(SR);
+    e.deck(0).load(sineTrack(SR, 30, 440));
+    e.mixer().setCrossfader(-1);
+    Deck &d = e.deck(0);
+    d.setTempoRatio(1.1);
+    d.play();
+    render(e, 0.5);
+    CHECK(d.activeVoice() == VoiceKind::Stretch, "key-locked deck uses the stretch voice");
+    d.scratchBegin();
+    render(e, 0.1);
+    CHECK(d.activeVoice() == VoiceKind::Direct, "scratching switches to the direct (vinyl) voice");
+    d.scratchEnd();
+    Stereo o = render(e, 2.0);
+    CHECK(d.activeVoice() == VoiceKind::Stretch, "release returns to key lock");
+    const double f = dominantFrequency(o.l.data() + size_t(SR), size_t(SR), SR, 350, 550);
+    CHECK(std::fabs(f - 440) < 1.5, "pitch is key-locked again after release (%.2f Hz)", f);
+}
+
+void testStretchQualitySwitch() {
+    Engine e(SR);
+    e.deck(0).load(sineTrack(SR, 30, 220, 0.8f));
+    e.mixer().setCrossfader(-1);
+    Deck &d = e.deck(0);
+    d.setTempoRatio(1.2);
+    d.play();
+    const double highLatency = d.stretchLatencySeconds();
+    bool switched = false;
+    Stereo o = render(e, 3.0, 128, [&](double t) {
+        if (!switched && t >= 1.0) { d.setStretchQuality(1); switched = true; }
+    });
+    save("p3_quality_switch", o);
+    CHECK(d.stretchQuality() == 1 && std::fabs(d.stretchLatencySeconds() - highLatency) > 0.001,
+          "eco preset active (latency %.0f -> %.0f ms)", highLatency * 1000, d.stretchLatencySeconds() * 1000);
+    const double f = dominantFrequency(o.l.data() + size_t(2 * SR), size_t(SR), SR, 180, 260);
+    CHECK(std::fabs(1200 * std::log2(f / 220)) < 10, "eco keeps the pitch (%.2f Hz)", f);
+    CHECK(std::fabs(d.positionSeconds() - 3.0 * 1.2) < 0.02, "no time lost across the switch (%.3f)", d.positionSeconds());
+    const float worst = maxSecondDiff(o.l, size_t(0.9 * SR), size_t(1.2 * SR));
+    CHECK(worst < 0.01, "quality switch is click-free (max d2 %g)", worst);
+}
+
+void testWideTempoRange() {  // ±50 % fader range: 60–200 BPM territory
+    for (double tempo : {0.6, 1.5}) {
+        Engine e(SR);
+        e.deck(0).load(sineTrack(SR, 30, 440));
+        e.mixer().setCrossfader(-1);
+        e.deck(0).setTempoRatio(tempo);
+        e.deck(0).play();
+        Stereo o = render(e, 3.0);
+        const double f = dominantFrequency(o.l.data() + size_t(SR), size_t(2 * SR), SR, 350, 550);
+        CHECK(std::fabs(1200 * std::log2(f / 440)) < 10, "tempo %.1fx keeps pitch (%.2f Hz)", tempo, f);
+        CHECK(std::fabs(e.deck(0).positionSeconds() - 3 * tempo) < 0.01, "tempo %.1fx duration exact (%.3f)", tempo, e.deck(0).positionSeconds());
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -566,6 +673,11 @@ int main(int argc, char **argv) {
         {"TEST 6: bass swap via automation", testBassSwapAutomation},
         {"P2: manual takeover of automation", testManualTakeover},
         {"P2: automation timing", testAutomationTiming},
+        {"P3: scratch while playing (vinyl mode)", testScratchWhilePlaying},
+        {"P3: scratch a stopped deck", testScratchWhileStopped},
+        {"P3: scratch from key lock and back", testScratchFromKeyLock},
+        {"P3: key-lock quality switch", testStretchQualitySwitch},
+        {"P3: wide tempo range", testWideTempoRange},
     };
     for (auto &t : tests) {
         const int before = failures();

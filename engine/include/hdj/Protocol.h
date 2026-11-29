@@ -6,7 +6,7 @@
 // drift from the C++ side. Format: X(Name, id) followed by an optional /* args */ comment.
 #pragma once
 
-#define HDJ_PROTOCOL_VERSION 2
+#define HDJ_PROTOCOL_VERSION 3
 
 // hdj_deck_command(engine, deck, cmd, a, b, c)
 #define HDJ_DECK_COMMANDS(X)                                                  \
@@ -29,7 +29,11 @@
     X(SetBend, 17)      /* a = temporary rate offset (-0.5..0.5) */           \
     X(SetKeyShift, 18)  /* a = semitones (-12..12) */                         \
     X(SetKeyLock, 19)   /* a = 0/1 */                                         \
-    X(Unload, 20)       /* */
+    X(Unload, 20)       /* */                                                 \
+    X(ScratchBegin, 21) /* jog touched in vinyl mode */                       \
+    X(ScratchRate, 22)  /* a = signed platter rate (-4..4, 1 = normal speed) */ \
+    X(ScratchEnd, 23)   /* jog released */                                    \
+    X(SetStretchQuality, 24) /* a = 0 high, 1 eco (less CPU) */
 
 // hdj_mixer_command(engine, cmd, channel, value)
 // Continuous parameters (marked [auto]) can also be automated with hdj_automation_add using
@@ -67,7 +71,10 @@
     X(KeyShift, 12)     /* semitones */                                       \
     X(KeyLock, 13)                                                            \
     X(Voice, 14)        /* 0 = direct (bit-exact / vinyl), 1 = stretch */     \
-    X(CuePreviewing, 15)
+    X(CuePreviewing, 15)                                                      \
+    X(Scratching, 16)                                                         \
+    X(StretchQuality, 17)                                                     \
+    X(StretchLatency, 18) /* seconds of (compensated) stretcher latency */
 
 // hdj_mixer_query(engine, what, channel)
 #define HDJ_MIXER_QUERIES(X)                                                  \

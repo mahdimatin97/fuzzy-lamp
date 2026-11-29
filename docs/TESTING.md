@@ -4,7 +4,7 @@ Three layers, all runnable headless (no sound card needed):
 
 | Layer | Command | What it proves |
 |---|---|---|
-| Native engine acceptance tests (106 checks) | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
+| Native engine acceptance tests (127 checks) | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
 | WASM integration tests | `cd app && npm test` | The exact `hdj-engine.wasm` shipped to the browser, driven through the same `WasmEngine`/`TrackUpload` code as the AudioWorklet, in 128-frame quanta. |
 | Browser end-to-end | `cd app && npm run build && npm run e2e` | Real Chromium + AudioWorklet: power on, import files through the UI, load decks, press PLAY/CUE/hot cue/loop/CUT buttons, move faders; asserts on live engine telemetry; saves screenshots to `app/tests/e2e/out/`. Needs Playwright (`npm i -D playwright` if not installed globally). |
 
@@ -38,3 +38,14 @@ curve gains, THRU assign, headphone PFL (A in phones only while master carries o
 cue/master blend, automation timing (≤ 32 frames), manual takeover per parameter/channel.
 Browser e2e adds: kill/EQ/filter/CUE/curve/routing through the UI and an automated crossfade
 whose end value is adopted by the on-screen control.
+
+Phase 3 checks: platter touch holds the record, backwards scratch rewinds at the hand's speed
+(and still sounds at the right pitch), 2× scratch doubles pitch like vinyl, release resumes at
+tempo, scratching a stopped deck and releasing leaves it parked, no scratching before 0 s,
+key lock → scratch → key lock round trip, High→Eco quality switch with no lost time and no
+click, ±50 % tempo with pitch held. Browser e2e adds tap tempo (taps at 120 BPM), typing a
+target BPM, a real mouse scratch on the jog wheel and switching quality in settings.
+
+Investigation notes: Signalsmith's `presetCheaper` (2.5× overlap), and any block size that is
+not exactly 4× the interval, produced small discontinuities after `outputSeek`; the Eco preset
+therefore uses 80 ms blocks with exactly 4× overlap (measured −27 % CPU vs High).

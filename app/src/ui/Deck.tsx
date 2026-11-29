@@ -1,6 +1,6 @@
 // One DJ deck: track info, overview waveform, jog wheel, transport, tempo/key section,
 // hot cues and loops. Every control sends a real engine command.
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { engine } from '../engine/EngineClient.ts';
 import { NUM_HOT_CUES } from '../engine/types.ts';
 import { useStore } from '../state/store.ts';
@@ -37,8 +37,9 @@ export function Deck({ deck }: { deck: number }) {
     if (file) void actions.load(deck, file);
   };
 
-  const tagBpm = info.meta?.tagBpm;
-  const bpm = tagBpm ? tagBpm * t.rate : null;
+  const jogMode = useStore(ui, (s) => s.jogMode[deck]);
+  const trackBpm = useStore(ui, (s) => s.trackBpm[deck]);
+  const bpmSource = useStore(ui, (s) => s.bpmSource[deck]);
   const remaining = Math.max(0, t.duration - t.position);
   const pitchSemis = keyLock ? keyShift : keyShift + 12 * Math.log2(Math.max(t.rate, 1e-3));
 
@@ -87,7 +88,7 @@ export function Deck({ deck }: { deck: number }) {
       </header>
 
       <div className="deck-readouts">
-        <Readout label="BPM" value={bpm ? bpm.toFixed(1) : '—'} hint={tagBpm ? 'from tag' : 'analysis: Phase 4'} />
+        <BpmBox deck={deck} trackBpm={trackBpm} source={bpmSource} tempoPct={tempoPct} loaded={t.loaded} />
         <Readout label="KEY" value={(info.meta?.tagKey ?? '—') + (keyShift ? ` ${keyShift > 0 ? '+' : ''}${keyShift}` : '')} />
         <Readout label="TEMPO" value={`${tempoPct >= 0 ? '+' : ''}${tempoPct.toFixed(2)}%`} accent={tempoPct !== 0} />
         <Readout label="PITCH" value={`${pitchSemis >= 0 ? '+' : ''}${pitchSemis.toFixed(2)} st`} accent={Math.abs(pitchSemis) > 0.005} />
@@ -104,8 +105,15 @@ export function Deck({ deck }: { deck: number }) {
 
       <div className="deck-body">
         <div className="deck-left">
-          <div className="engine-mode" title="Direct = bit-exact / vinyl resampling. Stretch = Signalsmith Stretch time-stretch & pitch-shift.">
-            {t.voice === 'stretch' ? 'STRETCH' : 'DIRECT'}
+          <div className="engine-mode" title="Direct = bit-exact / vinyl resampling. Stretch = Signalsmith Stretch time-stretch & pitch-shift (latency compensated).">
+            {t.scratching ? 'SCRATCH' : t.voice === 'stretch' ? `STRETCH ${t.stretchQuality ? 'ECO' : 'HQ'}` : 'DIRECT'}
+          </div>
+          <div className="jog-mode" role="radiogroup" aria-label={`Deck ${letter} jog mode`}>
+            {(['vinyl', 'nudge'] as const).map((m) => (
+              <button key={m} type="button" role="radio" aria-checked={jogMode === m} className={`chip ${jogMode === m ? 'is-on' : ''}`} onClick={() => actions.setJogMode(deck, m)} title={m === 'vinyl' ? 'Touch the platter to scratch' : 'Drag the platter to bend the tempo'}>
+                {m.toUpperCase()}
+              </button>
+            ))}
           </div>
           <JogWheel deck={deck} />
           <div className="transport">
@@ -144,10 +152,7 @@ export function Deck({ deck }: { deck: number }) {
           <button type="button" className={`chip mt ${keyLock ? 'is-on' : ''}`} onClick={() => actions.setKeyLock(deck, !keyLock)} title="Key lock / Master Tempo: tempo changes keep the original pitch">
             KEY LOCK
           </button>
-          <div className="bend">
-            <PadButton onPress={() => engine.setBend(deck, -0.04)} onRelease={() => engine.setBend(deck, 0)} title="Pitch bend − (hold)">‹‹</PadButton>
-            <PadButton onPress={() => engine.setBend(deck, 0.04)} onRelease={() => engine.setBend(deck, 0)} title="Pitch bend + (hold)">››</PadButton>
-          </div>
+          <BendButtons deck={deck} />
           <button type="button" className="chip" onClick={() => actions.setTempoPct(deck, 0)} disabled={tempoPct === 0}>
             TEMPO 0
           </button>
@@ -207,6 +212,91 @@ function Readout({ label, value, accent, warn, hint }: { label: string; value: s
     <div className={`readout ${accent ? 'is-accent' : ''} ${warn ? 'is-warn' : ''}`} title={hint}>
       <div className="readout-label">{label}</div>
       <div className="readout-value">{value}</div>
+    </div>
+  );
+}
+
+/** Pitch-bend buttons: the bend grows the longer they are held (1 % → 8 % over ~1.2 s). */
+function BendButtons({ deck }: { deck: number }) {
+  const timer = useRef<number | null>(null);
+  const stop = () => {
+    if (timer.current !== null) window.clearInterval(timer.current);
+    timer.current = null;
+    engine.setBend(deck, 0);
+  };
+  const start = (sign: number) => {
+    stop();
+    const t0 = performance.now();
+    const tick = () => engine.setBend(deck, sign * Math.min(0.08, 0.01 + ((performance.now() - t0) / 1000) * 0.06));
+    tick();
+    timer.current = window.setInterval(tick, 30);
+  };
+  useEffect(() => stop, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="bend">
+      <PadButton onPress={() => start(-1)} onRelease={stop} title="Pitch bend − (hold: grows to −8 %)">‹‹</PadButton>
+      <PadButton onPress={() => start(1)} onRelease={stop} title="Pitch bend + (hold: grows to +8 %)">››</PadButton>
+    </div>
+  );
+}
+
+/** BPM display: original track BPM (tag or tap tempo) × tempo. Click to type a target BPM; TAP to tap along. */
+function BpmBox({ deck, trackBpm, source, tempoPct, loaded }: { deck: number; trackBpm: number | null; source: string | null; tempoPct: number; loaded: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [flash, setFlash] = useState(false);
+  const bpm = trackBpm ? trackBpm * (1 + tempoPct / 100) : null;
+  const commit = () => {
+    const v = parseFloat(draft);
+    if (Number.isFinite(v)) actions.setTargetBpm(deck, v);
+    setEditing(false);
+  };
+  return (
+    <div className="readout bpm-box" title={trackBpm ? `Track ${trackBpm.toFixed(1)} BPM (${source}). Click the value to type a target BPM.` : 'No BPM yet: tap along with TAP (automatic detection arrives in Phase 4)'}>
+      <div className="readout-label">
+        BPM {source && <span className="bpm-src">{source.toUpperCase()}</span>}
+        <button
+          type="button"
+          className={`tap ${flash ? 'is-on' : ''}`}
+          disabled={!loaded}
+          onPointerDown={() => {
+            actions.tap(deck);
+            setFlash(true);
+            window.setTimeout(() => setFlash(false), 80);
+          }}
+          aria-label={`Tap tempo deck ${'AB'[deck]}`}
+        >
+          TAP
+        </button>
+      </div>
+      {editing ? (
+        <input
+          className="bpm-input"
+          autoFocus
+          value={draft}
+          inputMode="decimal"
+          aria-label={`Target BPM deck ${'AB'[deck]}`}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commit();
+            if (e.key === 'Escape') setEditing(false);
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          className="readout-value bpm-value"
+          disabled={!bpm}
+          onClick={() => {
+            setDraft(bpm ? bpm.toFixed(1) : '');
+            setEditing(true);
+          }}
+          aria-label={`Deck ${'AB'[deck]} BPM`}
+        >
+          {bpm ? bpm.toFixed(1) : '—'}
+        </button>
+      )}
     </div>
   );
 }

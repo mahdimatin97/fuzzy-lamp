@@ -1,14 +1,36 @@
-// Jog wheel: platter visualisation (rotates at 33⅓ rpm × playback rate, like a turntable)
-// and pitch-bend input — dragging the ring nudges the tempo while the deck plays.
-import { useRef } from 'react';
+// Jog wheel: platter visualisation (rotates at 33⅓ rpm × playback rate, like a turntable).
+// VINYL mode: touching the platter scratches — the audio follows the hand forwards and
+// backwards (signed rate in the engine's direct voice). NUDGE mode: dragging bends the tempo.
+import { useEffect, useRef } from 'react';
 import { engine } from '../engine/EngineClient.ts';
+import { useStore } from '../state/store.ts';
+import { ui } from '../state/uiState.ts';
 import { DECK_COLORS, formatTime, useAnimationFrame, useHiDpiCanvas, capturePointer } from './hooks.ts';
 
 const RPS = 33.333 / 60;
 
 export function JogWheel({ deck }: { deck: number }) {
   const { ref, begin } = useHiDpiCanvas();
-  const drag = useRef<{ angle: number; t: number; bend: number } | null>(null);
+  const drag = useRef<{ angle: number; t: number; bend: number; mode: 'vinyl' | 'nudge'; lastMove: number; rate: number } | null>(null);
+  const mode = useStore(ui, (s) => s.jogMode[deck]);
+  // A still hand on the platter means rate 0: if no movement arrives for 40 ms, stop.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const g = drag.current;
+      if (g?.mode === 'vinyl' && performance.now() - g.lastMove > 40 && g.rate !== 0) {
+        g.rate = 0;
+        engine.scratchRate(deck, 0);
+      }
+    }, 20);
+    return () => window.clearInterval(id);
+  }, [deck]);
+  const release = () => {
+    const g = drag.current;
+    drag.current = null;
+    if (!g) return;
+    if (g.mode === 'vinyl') engine.scratchEnd(deck);
+    else engine.setBend(deck, 0);
+  };
 
   const angleOf = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -75,10 +97,18 @@ export function JogWheel({ deck }: { deck: number }) {
     ctx.fillStyle = '#c9ccd1';
     ctx.font = `${Math.round(R * 0.12)}px "JetBrains Mono", ui-monospace, monospace`;
     ctx.fillText(d.loaded ? formatTime(pos) : '--:--.-', cx, cy + R * 0.18);
-    if (drag.current) {
-      ctx.fillStyle = '#ffc23d';
+    if (drag.current || d.scratching) {
+      ctx.fillStyle = drag.current?.mode === 'nudge' ? '#ffc23d' : '#ff5c8a';
       ctx.font = `${Math.round(R * 0.09)}px Inter, system-ui, sans-serif`;
-      ctx.fillText('BEND', cx, cy + R * 0.33);
+      ctx.fillText(drag.current?.mode === 'nudge' ? 'BEND' : 'SCRATCH', cx, cy + R * 0.33);
+    }
+    // touch ring in vinyl mode
+    if (mode === 'vinyl') {
+      ctx.strokeStyle = drag.current ? '#ff5c8a' : 'rgba(255,92,138,0.25)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R - 1, 0, Math.PI * 2);
+      ctx.stroke();
     }
   });
 
@@ -86,10 +116,13 @@ export function JogWheel({ deck }: { deck: number }) {
     <canvas
       ref={ref}
       className="jog"
-      aria-label={`Deck ${'AB'[deck]} jog wheel (drag to bend pitch)`}
+      aria-label={`Deck ${'AB'[deck]} jog wheel (${mode === 'vinyl' ? 'touch to scratch' : 'drag to bend pitch'})`}
       onPointerDown={(e) => {
+        if (!engine.store.get().telemetry.decks[deck].loaded) return;
         capturePointer(e.currentTarget, e.pointerId);
-        drag.current = { angle: angleOf(e), t: performance.now(), bend: 0 };
+        const now = performance.now();
+        drag.current = { angle: angleOf(e), t: now, bend: 0, mode, lastMove: now, rate: 0 };
+        if (mode === 'vinyl') engine.scratchBegin(deck);
       }}
       onPointerMove={(e) => {
         const g = drag.current;
@@ -100,21 +133,22 @@ export function JogWheel({ deck }: { deck: number }) {
         if (da < -Math.PI) da += Math.PI * 2;
         const now = performance.now();
         const dt = Math.max(1, now - g.t) / 1000;
-        // angular velocity relative to platter speed -> temporary rate offset, smoothed
-        const target = Math.max(-0.3, Math.min(0.3, (da / dt / (RPS * Math.PI * 2)) * 0.15));
-        g.bend = g.bend * 0.6 + target * 0.4;
+        const platter = da / dt / (RPS * Math.PI * 2); // 1 = normal record speed
         g.angle = a;
         g.t = now;
-        engine.setBend(deck, g.bend);
+        g.lastMove = now;
+        if (g.mode === 'vinyl') {
+          // light smoothing of the hand speed; the engine adds ~6 ms more
+          g.rate = Math.max(-4, Math.min(4, g.rate * 0.5 + platter * 0.5));
+          engine.scratchRate(deck, g.rate);
+        } else {
+          const target = Math.max(-0.3, Math.min(0.3, platter * 0.15));
+          g.bend = g.bend * 0.6 + target * 0.4;
+          engine.setBend(deck, g.bend);
+        }
       }}
-      onPointerUp={() => {
-        drag.current = null;
-        engine.setBend(deck, 0);
-      }}
-      onPointerCancel={() => {
-        drag.current = null;
-        engine.setBend(deck, 0);
-      }}
+      onPointerUp={release}
+      onPointerCancel={release}
     />
   );
 }

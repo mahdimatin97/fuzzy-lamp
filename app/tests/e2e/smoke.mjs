@@ -164,6 +164,54 @@ try {
   const uiXf = await page.getByRole('slider', { name: 'Crossfader' }).getAttribute('aria-valuenow');
   check(Number(uiXf) > 0.99, `crossfader control adopted the automated end value (${uiXf})`);
 
+  // ---- Phase 3: tap tempo, target BPM, scratch, key-lock quality
+  // six taps exactly 500 ms apart (120 BPM), dispatched inside the page for precise timing
+  await page.evaluate(() => new Promise((done) => {
+    const btn = document.querySelector('[aria-label="Tap tempo deck A"]');
+    let n = 0;
+    const id = setInterval(() => {
+      btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      if (++n === 6) { clearInterval(id); done(); }
+    }, 500);
+  }));
+  const tapped = await page.evaluate(() => window.hdjUi.get().trackBpm[0]);
+  check(Math.abs(tapped - 120) < 1.5, `tap tempo: deck A track BPM ${tapped} (taps at 120)`);
+  await page.getByRole('button', { name: 'Deck A BPM' }).click();
+  await page.getByRole('textbox', { name: 'Target BPM deck A' }).fill('128');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  t = await tel();
+  check(Math.abs(t.decks[0].tempo * tapped - 128) < 0.2, `target BPM 128 -> tempo ${(100 * (t.decks[0].tempo - 1)).toFixed(2)}%`);
+
+  const jog = page.locator('section.deck[data-deck=A] canvas.jog');
+  const box = await jog.boundingBox();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2, r = box.width * 0.42;
+  const before = (await tel()).decks[0].position;
+  await page.mouse.move(cx + r, cy);
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  let sc = await tel();
+  check(sc.decks[0].scratching && sc.decks[0].voice === 'direct', 'touching the platter (vinyl mode) starts scratching on the direct voice');
+  // drag counter-clockwise half a turn = pull the record back
+  for (let i = 1; i <= 24; i++) {
+    const a = -(i / 24) * Math.PI;
+    await page.mouse.move(cx + r * Math.cos(a), cy + r * Math.sin(a));
+    await page.waitForTimeout(16);
+  }
+  sc = await tel();
+  check(sc.decks[0].position < before, `scratching backwards rewinds (${before.toFixed(2)} -> ${sc.decks[0].position.toFixed(2)} s)`);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  sc = await tel();
+  check(!sc.decks[0].scratching && sc.decks[0].playing, 'release resumes playback');
+
+  await page.getByRole('button', { name: 'Settings and diagnostics' }).click();
+  await page.getByRole('combobox', { name: 'Key-lock quality' }).selectOption('1');
+  await page.waitForTimeout(400);
+  sc = await tel();
+  check(sc.decks.every((d) => d.stretchQuality === 1) && sc.decks[1].voice === 'stretch', 'key-lock quality switched to Eco while deck B stretches');
+  await page.getByRole('button', { name: 'Close' }).click();
+
   // emergency cut on B
   await page.locator('.btn-cut').nth(1).click();
   await page.waitForTimeout(300);

@@ -90,6 +90,7 @@ outputs: ch 0/1 master, ch 2/3 headphones; the worklet routes them: off / split 
 | Key shift / transpose (−12…+12 st) | Stretch voice transposition | Pitch changes, duration unchanged |
 | Tempo with key lock OFF ("vinyl") | Direct voice, sinc resampling | Speed and pitch move together like a turntable |
 | Pitch bend / jog nudge | Temporary rate offset on whichever voice is active | Temporary phase correction |
+| Scratch (jog in VINYL mode) | Direct voice with a signed rate that follows the hand (−4…+4×, 6 ms smoothing) | Record-like: pitch follows speed, plays backwards |
 
 `playbackRate` is never used: the browser's `AudioBufferSourceNode` is not involved in
 playback at all; every sample is produced by the engine.
@@ -164,8 +165,8 @@ There is exactly **one** engine, **one** mixer and **one** command protocol.
 |---|---|---|
 | 1 | Architecture, C++ engine core, WASM/AudioWorklet host, two independent decks (transport, CDJ cue, 8 hot cues, loops, tempo + key via Signalsmith, key lock, pitch bend, jog), minimal mixer (channel faders, emergency cut, constant-power crossfader, master, safety limiter, meters), waveform overview/detail, track tray, device/sample-rate selection, diagnostics, tests | **Done** |
 | 2 | Mixer: trim/gain, 3-band isolator EQ (LR4, 250 Hz / 2.5 kHz) with kills, one-knob LPF/HPF filter, crossfader curves (smooth/linear/sharp) + A/THRU/B assign, headphone cue bus (PFL, cue/master blend, level, split-cue or outputs 3-4), sample-accurate automation scheduler with manual takeover | **Done** |
-| 3 | Tempo/pitch refinement (next): ±range limits 60–200 BPM, nudge/jog scratching mode, quality presets, key-lock modes, transpose UI, CPU budget per deck | |
-| 4 | BPM detection, beat tracking, beat grid editing, quantize, beat loops, Sync (tempo + phase) with master deck | |
+| 3 | Tempo/pitch refinement: jog VINYL (scratch: signed-rate direct voice, forwards/backwards, hold-to-stop) and NUDGE modes, key-lock quality High/Eco with click-free switch, tap tempo, target-BPM entry, adjustable 60–200 BPM limits, progressive pitch-bend buttons, ±8/16/50 % ranges | **Done** |
+| 4 (next) | BPM detection, beat tracking, beat grid editing, quantize, beat loops, Sync (tempo + phase) with master deck | |
 | 5 | Smart Transition engine: planner, 10 transition styles, beat-aligned durations, preview (pre-listen in the cue bus), Smart Switch, Manual Switch, automation levels | |
 | 6 | Key detection + Camelot compatibility, phrase/section detection, energy analysis, recommendation scoring, confidence | |
 | 7 | Effects (echo, reverb, delay, flanger, phaser, beat repeat, roll, noise, filter, distortion, transient shaper) in the C++ core; offline stem separation (Demucs) + 4-stem playback | |

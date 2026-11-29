@@ -19,6 +19,9 @@ export interface DeckTelemetry {
   keyLock: boolean;
   voice: 'direct' | 'stretch';
   cuePreviewing: boolean;
+  scratching: boolean;
+  stretchQuality: 0 | 1; // 0 high, 1 eco
+  stretchLatency: number; // seconds (compensated by the engine)
 }
 
 export interface MixerTelemetry {
@@ -84,4 +87,7 @@ export const emptyDeck = (): DeckTelemetry => ({
   keyLock: true,
   voice: 'direct',
   cuePreviewing: false,
+  scratching: false,
+  stretchQuality: 0,
+  stretchLatency: 0,
 });

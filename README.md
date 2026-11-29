@@ -4,7 +4,7 @@ Professional DJ mixing software with a real-time C++ audio engine — two indepe
 with real time-stretching (tempo without pitch) and pitch-shifting (key without tempo), a
 central mixer, and (from Phase 5) an AI Smart Transition engine that drives the same mixer.
 
-**Current status: Phase 2 complete** — architecture, audio engine, two fully working decks,
+**Current status: Phase 3 complete** — architecture, audio engine, two fully working decks,
 full DJ mixer with headphone cue and an automation scheduler, professional UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
 design, pipeline, engine choice, roadmap and risks, [docs/TESTING.md](docs/TESTING.md) for
 the acceptance-test status and [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for what is not
@@ -21,7 +21,10 @@ there yet.
   CUE (set / back-cue / hold-to-preview), 8 hot cues, loop in/out/exit/reloop/halve/double,
   click-to-seek overview, scrollable detail waveform (RGB frequency colouring), jog wheel
   (visual platter + pitch bend), tempo fader ±8/16/50 %, **key lock** (Signalsmith Stretch),
-  **key shift −12…+12 semitones**, pitch-bend buttons. Unity tempo is bit-exact.
+  **key shift −12…+12 semitones**, pitch-bend buttons (bend grows while held). Unity tempo is
+  bit-exact. Jog wheel in **VINYL** mode scratches (forwards/backwards, hold to stop) or in
+  **NUDGE** mode bends the tempo. **TAP** tempo, click the BPM to type a target BPM, BPM limits
+  (default 60–200), key-lock quality High/Eco in settings.
 * **Mixer**: per channel TRIM, 3-band isolator EQ (HI/MID/LOW, +6 dB to full KILL), one-knob
   LPF/HPF filter, headphone CUE (pre-fader), channel fader with meter, emergency CUT, A/THRU/B
   assign; crossfader with SMOOTH/LINEAR/SHARP curves; master level, look-ahead safety limiter
@@ -68,7 +71,7 @@ automatically by `dev`/`build`) to regenerate the TypeScript protocol.
 ## Tests
 
 ```bash
-./engine/build/hdj_tests engine/build/test-output   # 106 measured checks on rendered audio
+./engine/build/hdj_tests engine/build/test-output   # 127 measured checks on rendered audio
 cd app && npm test                                  # WASM integration tests
 cd app && npm run build && npm run e2e              # real browser end-to-end
 ```

@@ -32,7 +32,10 @@ private:
 
 class StretchVoice {
 public:
-    void prepare(double sampleRate);
+    // quality 0 = high (120 ms blocks), 1 = eco (80 ms blocks: ~27 % less CPU, slightly less smooth bass).
+    // Allocates: call outside the steady-state render path.
+    void prepare(double sampleRate, int quality = 0);
+    int quality() const { return quality_; }
     // Restart output at source position `pos` with zero perceived latency (uses Signalsmith's
     // outputSeek pre-roll), so play/cue/hot-cue are instant even though the STFT has latency.
     void start(const TrackReader &reader, Frames pos, double rate, double semitones);
@@ -51,6 +54,7 @@ private:
 
     signalsmith::stretch::SignalsmithStretch<float> stretch_{0x484a44L};
     double sampleRate_ = 48000.0;
+    int quality_ = 0;
     int inputLatency_ = 0, outputLatency_ = 0;
     double currentSemitones_ = 1.0e9;
 

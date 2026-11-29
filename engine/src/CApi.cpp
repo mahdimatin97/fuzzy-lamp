@@ -81,6 +81,10 @@ void hdj_deck_command(void *engine, int deck, int cmd, double a, double b, doubl
         case DeckCommand::SetKeyShift: d.setKeyShift(a); break;
         case DeckCommand::SetKeyLock: d.setKeyLock(a != 0.0); break;
         case DeckCommand::Unload: d.unload(); break;
+        case DeckCommand::ScratchBegin: d.scratchBegin(); break;
+        case DeckCommand::ScratchRate: d.scratchRate(a); break;
+        case DeckCommand::ScratchEnd: d.scratchEnd(); break;
+        case DeckCommand::SetStretchQuality: d.setStretchQuality(int(a)); break;
     }
 }
 
@@ -103,6 +107,9 @@ double hdj_deck_query(void *engine, int deck, int what, int index) {
         case DeckQuery::KeyLock: return d.keyLock();
         case DeckQuery::Voice: return int(d.activeVoice());
         case DeckQuery::CuePreviewing: return d.cuePreviewing();
+        case DeckQuery::Scratching: return d.scratching();
+        case DeckQuery::StretchQuality: return d.stretchQuality();
+        case DeckQuery::StretchLatency: return d.stretchLatencySeconds();
     }
     return 0.0;
 }

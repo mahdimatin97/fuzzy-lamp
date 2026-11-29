@@ -165,6 +165,9 @@ export class WasmEngine {
       keyLock: q(DeckQuery.KeyLock) !== 0,
       voice: q(DeckQuery.Voice) === 1 ? 'stretch' : 'direct',
       cuePreviewing: q(DeckQuery.CuePreviewing) !== 0,
+      scratching: q(DeckQuery.Scratching) !== 0,
+      stretchQuality: q(DeckQuery.StretchQuality) === 1 ? 1 : 0,
+      stretchLatency: q(DeckQuery.StretchLatency),
     };
   }
 

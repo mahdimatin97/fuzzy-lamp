@@ -1,11 +1,11 @@
-# Technical limitations (current: Phase 2)
+# Technical limitations (current: Phase 3)
 
 Honest list of what the software does **not** do yet, or does with known constraints.
 
 ## Not implemented yet (by phase)
 
-* **Phase 4** — BPM detection, beat grid, Sync, beat loops, quantize. The BPM readout only
-  shows a value when the file has a BPM tag (shown × current tempo); otherwise "—".
+* **Phase 4** — automatic BPM detection, beat grid, Sync, beat loops, quantize. Until then the
+  track BPM comes from the file tag or from TAP tempo.
 * **Phase 5/6** — Smart DJ (AI) mode, Smart Switch, transitions, key detection, Camelot,
   energy and phrase analysis. No AI controls are shown in the UI until they work.
 * **Phase 7** — effects and stem separation.
@@ -13,6 +13,12 @@ Honest list of what the software does **not** do yet, or does with known constra
   imported in the current session only.
 
 ## Known constraints
+
+* **Scratching** is a direct "vinyl" model: no motor torque/inertia simulation, no platter
+  start/brake time, and the browser's pointer events (~60–120 Hz) limit how fast hand
+  movements are tracked. A controller/MIDI jog (later) gives better resolution.
+* **Changing key-lock quality** reconfigures the stretchers on the audio thread (a one-off
+  allocation); it is crossfaded, but avoid switching it mid-set on a slow machine.
 
 * **EQ phase**: the isolator EQ is always in the signal path. With all bands at 0 dB it is an
   all-pass (level-flat within 0.1 dB, but phase-shifted around 250 Hz / 2.5 kHz), like

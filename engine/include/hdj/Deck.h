@@ -68,6 +68,18 @@ public:
     VoiceKind activeVoice() const { return cur_.kind; }
     double effectiveRate() const { return rate_; }
 
+    // --- scratch (jog wheel in vinyl mode): while active the deck follows the platter. The
+    // rate is signed (negative = backwards) and the direct voice is used, like real vinyl.
+    void scratchBegin();
+    void scratchRate(double rate);  // source frames per output frame, -4..4
+    void scratchEnd();
+    bool scratching() const { return scratching_; }
+
+    // --- key-lock quality: 0 = high, 1 = eco (lower CPU). Switched with a crossfade.
+    void setStretchQuality(int q);
+    int stretchQuality() const { return stretchQuality_; }
+    double stretchLatencySeconds() const;
+
     // Renders and ADDS n (<= kMaxBlock) frames into outL/outR.
     void process(float *outL, float *outR, int n);
 
@@ -86,6 +98,7 @@ private:
     void requestJump(Frames target, bool keepPlaying);
     void onLoopChanged();
     void stopNow(Frames parkAt);
+    void maintainStretchQuality();
     void renderChunk(float *outL, float *outR, int n);
     Frames secondsToFrames(double s) const;
     Frames clampFrame(Frames f) const;
@@ -117,6 +130,11 @@ private:
     double tempoTarget_ = 1.0, bend_ = 0.0, rate_ = 1.0;
     double semitones_ = 0.0;
     bool keyLock_ = true;
+
+    // Scratch
+    bool scratching_ = false, scratchWasPlaying_ = false;
+    double scratchRate_ = 0.0;
+    int stretchQuality_ = 0;
 
     float gainCur_[kMaxBlock];
     float gainOld_[kMaxBlock];

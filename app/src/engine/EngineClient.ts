@@ -224,6 +224,7 @@ export class EngineClient {
         this.setTempo(deck, d.tempo);
         this.setKeyShift(deck, d.keyShift);
         this.setKeyLock(deck, d.keyLock);
+        this.setStretchQuality(deck, d.stretchQuality);
         this.seek(deck, d.position);
         d.hotCues.forEach((t, i) => t >= 0 && this.send({ type: 'deck', deck, cmd: DeckCommand.SetHotCue, a: i, b: t }));
         if (d.loopStart >= 0 && d.loopEnd > d.loopStart) this.setLoop(deck, d.loopStart, d.loopEnd, d.loopActive);
@@ -386,6 +387,10 @@ export class EngineClient {
   setBend(d: number, amount: number) { this.deck(d, DeckCommand.SetBend, amount); }
   setKeyShift(d: number, semitones: number) { this.deck(d, DeckCommand.SetKeyShift, semitones); }
   setKeyLock(d: number, on: boolean) { this.deck(d, DeckCommand.SetKeyLock, on ? 1 : 0); }
+  scratchBegin(d: number) { this.deck(d, DeckCommand.ScratchBegin); }
+  scratchRate(d: number, rate: number) { this.deck(d, DeckCommand.ScratchRate, rate); }
+  scratchEnd(d: number) { this.deck(d, DeckCommand.ScratchEnd); }
+  setStretchQuality(d: number, q: 0 | 1) { this.deck(d, DeckCommand.SetStretchQuality, q); }
   eject(d: number) {
     this.deck(d, DeckCommand.Unload);
     this.patchDeck(d, () => emptyDeckInfo());

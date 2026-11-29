@@ -1,12 +1,13 @@
 // Settings & diagnostics drawer: engine information, live DSP stats, event log, shortcuts.
 import { engine } from '../engine/EngineClient.ts';
 import { useStore } from '../state/store.ts';
-import { ui } from '../state/uiState.ts';
+import { actions, ui } from '../state/uiState.ts';
 import { SHORTCUTS } from './shortcuts.ts';
 
 export function Settings() {
   const open = useStore(ui, (s) => s.settingsOpen);
   const s = useStore(engine.store, (x) => x);
+  const u = useStore(ui, (x) => x);
   if (!open) return null;
   const t = s.telemetry;
   const rows: [string, string][] = [
@@ -37,6 +38,30 @@ export function Settings() {
             <dd>{v}</dd>
           </div>
         ))}
+      </dl>
+      <h3>Tempo & key</h3>
+      <dl className="kv">
+        <div>
+          <dt>Key-lock quality</dt>
+          <dd>
+            <select value={u.stretchQuality} onChange={(e) => actions.setStretchQuality(Number(e.target.value) as 0 | 1)} aria-label="Key-lock quality">
+              <option value={0}>High (120 ms blocks)</option>
+              <option value={1}>Eco (80 ms, −27 % CPU)</option>
+            </select>
+          </dd>
+        </div>
+        <div>
+          <dt>Stretch latency (compensated)</dt>
+          <dd>{t.decks.map((d, i) => `${'AB'[i]}: ${(d.stretchLatency * 1000).toFixed(0)} ms`).join('  ·  ')}</dd>
+        </div>
+        <div>
+          <dt>BPM limits</dt>
+          <dd className="bpm-limits">
+            <input type="number" value={u.bpmMin} min={20} max={300} aria-label="Minimum BPM" onChange={(e) => actions.setBpmLimits(Number(e.target.value), u.bpmMax)} />
+            –
+            <input type="number" value={u.bpmMax} min={21} max={400} aria-label="Maximum BPM" onChange={(e) => actions.setBpmLimits(u.bpmMin, Number(e.target.value))} />
+          </dd>
+        </div>
       </dl>
       <h3>Keyboard</h3>
       <dl className="kv">

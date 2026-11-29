@@ -52,6 +52,7 @@ Frames Deck::clampFrame(Frames f) const {
 // ------------------------------------------------------------------ voices
 
 VoiceKind Deck::desiredVoice() const {
+    if (scratching_) return VoiceKind::Direct;  // vinyl: signed rate, no stretching
     const double total = tempoTarget_ * (1.0 + bend_);
     const bool stretchNeeded =
         (keyLock_ && std::fabs(total - 1.0) > kRateEpsilon) || std::fabs(semitones_) > kRateEpsilon;
@@ -110,6 +111,7 @@ void Deck::stopNow(Frames parkAt) {
     fading_ = false;
     cuePreviewing_ = false;
     playLatched_ = false;
+    scratching_ = false;
     parked_ = clampFrame(parkAt);
     envelope_.snap(0.0f);
 }
@@ -319,6 +321,61 @@ void Deck::setPitchBend(double amount) { bend_ = std::clamp(amount, -0.5, 0.5); 
 void Deck::setKeyShift(double semitones) { semitones_ = std::clamp(semitones, -12.0, 12.0); }
 void Deck::setKeyLock(bool on) { keyLock_ = on; }
 
+// ------------------------------------------------------------------ scratch
+
+void Deck::scratchBegin() {
+    if (!track_ || scratching_) return;
+    scratching_ = true;
+    scratchWasPlaying_ = playing();
+    scratchRate_ = 0.0;  // a hand on the platter holds the record
+    cuePreviewing_ = false;
+    playLatched_ = false;
+    if (pendingStop_) {
+        pendingStop_ = false;
+        if (stopTarget_ >= 0) startVoice(VoiceKind::Direct, stopTarget_, jumpFade_);
+        stopTarget_ = -1;
+        envelope_.rampTo(1.0f);
+    } else if (!playing_) {
+        rate_ = 0.0;
+        startVoice(VoiceKind::Direct, parked_, 0);
+        playing_ = true;
+        envelope_.snap(0.0f);
+        envelope_.rampTo(1.0f);
+    }
+}
+
+void Deck::scratchRate(double rate) { scratchRate_ = std::clamp(rate, -4.0, 4.0); }
+
+void Deck::scratchEnd() {
+    if (!scratching_) return;
+    scratching_ = false;
+    if (!scratchWasPlaying_) pause();  // released while stopped: stay where the hand left it
+    // else: the platter spins back up to the tempo (rate smoothing) and the voice switches
+    // back to stretch if key lock needs it.
+}
+
+// ------------------------------------------------------------------ key-lock quality
+
+void Deck::setStretchQuality(int q) { stretchQuality_ = std::clamp(q, 0, 1); }
+
+double Deck::stretchLatencySeconds() const {
+    const auto &s = stretch_[cur_.kind == VoiceKind::Stretch ? cur_.index : 0];
+    return double(s.inputLatency() + s.outputLatency()) / sampleRate_;
+}
+
+void Deck::maintainStretchQuality() {
+    for (int i = 0; i < 2; ++i) {
+        if (stretch_[i].quality() == stretchQuality_) continue;
+        const bool inUse = (playing_ && cur_.kind == VoiceKind::Stretch && cur_.index == i) ||
+                           (fading_ && old_.kind == VoiceKind::Stretch && old_.index == i);
+        if (!inUse) stretch_[i].prepare(sampleRate_, stretchQuality_);  // one-off reconfiguration
+    }
+    // The audible voice still uses the old preset: crossfade into the reconfigured slot.
+    if (playing_ && !pendingStop_ && !fading_ && cur_.kind == VoiceKind::Stretch &&
+        stretch_[cur_.index].quality() != stretchQuality_)
+        startVoice(VoiceKind::Stretch, Frames(std::llround(heardPosition())), switchFade_);
+}
+
 // ------------------------------------------------------------------ render
 
 void Deck::renderChunk(float *outL, float *outR, int n) {
@@ -342,16 +399,20 @@ void Deck::renderChunk(float *outL, float *outR, int n) {
 }
 
 void Deck::process(float *outL, float *outR, int n) {
-    if (!track_ || !playing_ || n <= 0) return;
+    if (!track_ || n <= 0) return;
+    maintainStretchQuality();
+    if (!playing_) return;
 
-    // Smooth tempo changes (pitch fader, bend) over ~20 ms.
-    const double target = std::clamp(tempoTarget_ * (1.0 + bend_), 0.0, kMaxTotalRate);
-    rate_ += (target - rate_) * (1.0 - std::exp(-double(n) / (0.02 * sampleRate_)));
+    // Smooth tempo changes (pitch fader, bend) over ~20 ms; the platter follows a scratching
+    // hand much faster (~6 ms) and may run backwards.
+    const double target = scratching_ ? scratchRate_ : std::clamp(tempoTarget_ * (1.0 + bend_), 0.0, kMaxTotalRate);
+    const double tau = scratching_ ? 0.006 : 0.02;
+    rate_ += (target - rate_) * (1.0 - std::exp(-double(n) / (tau * sampleRate_)));
     if (std::fabs(target - rate_) < 1.0e-7) rate_ = target;
 
     // Switch between bit-exact/vinyl playback and key-locked stretching when needed.
     if (!fading_ && !pendingStop_ && desiredVoice() != cur_.kind)
-        startVoice(desiredVoice(), Frames(std::llround(heardPosition())), switchFade_);
+        startVoice(desiredVoice(), Frames(std::llround(heardPosition())), scratching_ ? jumpFade_ : switchFade_);
 
     int done = 0;
     while (done < n && playing_) {
@@ -365,6 +426,9 @@ void Deck::process(float *outL, float *outR, int n) {
         if (pendingStop_ && !envelope_.ramping()) {
             const Frames park = stopTarget_ >= 0 ? stopTarget_ : Frames(std::llround(heardPosition()));
             stopNow(park);
+        } else if (scratching_) {
+            // the hand can pull the record back to the start, not before it
+            if (cur_.kind == VoiceKind::Direct && direct_[cur_.index].position() < 0.0) direct_[cur_.index].setPosition(0.0);
         } else if (!reader_.loop().active && heardPosition() >= double(track_->frames)) {
             stopNow(track_->frames);  // end of track
         }
