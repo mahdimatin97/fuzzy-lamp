@@ -1,0 +1,152 @@
+// End-to-end smoke test in a real browser (Chromium via Playwright):
+// power on, import two generated tracks through the UI, load them to decks A/B, play both
+// with UI buttons, move the crossfader and deck B tempo, and assert on live engine telemetry.
+// Usage: npm run build && npm run e2e   (writes tests/e2e/out/*.png)
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Playwright: a local devDependency if installed, otherwise a globally installed copy.
+const { chromium } = await import('playwright').catch(() => createRequire(import.meta.url)('playwright'));
+
+const here = dirname(fileURLToPath(import.meta.url));
+const out = join(here, 'out');
+mkdirSync(out, { recursive: true });
+
+// --- generate two test tracks: a 124 BPM kick + bass pattern, and a 128 BPM chord pulse
+function wav(path, seconds, fn, sr = 48000) {
+  const n = Math.round(seconds * sr);
+  const buf = Buffer.alloc(44 + n * 4);
+  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 4, 4); buf.write('WAVEfmt ', 8);
+  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(2, 22);
+  buf.writeUInt32LE(sr, 24); buf.writeUInt32LE(sr * 4, 28); buf.writeUInt16LE(4, 32); buf.writeUInt16LE(16, 34);
+  buf.write('data', 36); buf.writeUInt32LE(n * 4, 40);
+  for (let i = 0; i < n; i++) {
+    const [l, r] = fn(i / sr);
+    buf.writeInt16LE(Math.round(Math.max(-1, Math.min(1, l)) * 32767), 44 + i * 4);
+    buf.writeInt16LE(Math.round(Math.max(-1, Math.min(1, r)) * 32767), 46 + i * 4);
+  }
+  writeFileSync(path, buf);
+}
+const beat = (t, bpm) => (t * bpm) / 60 % 1;
+const kick = (t, bpm) => { const p = beat(t, bpm) * 60 / bpm; return Math.exp(-p * 18) * Math.sin(2 * Math.PI * (50 + 120 * Math.exp(-p * 40)) * p); };
+const fileA = join(out, 'Test Artist - Kick Bass 124.wav');
+const fileB = join(out, 'Other Artist - Chord Pulse 128.wav');
+wav(fileA, 60, (t) => { const s = 0.7 * kick(t, 124) + 0.25 * Math.sin(2 * Math.PI * 55 * t) * (beat(t * 2, 124) > 0.5 ? 1 : 0.2); return [s, s]; });
+wav(fileB, 60, (t) => {
+  const env = Math.exp(-beat(t, 128) * 4);
+  const s = 0.18 * env * (Math.sin(2 * Math.PI * 261.6 * t) + Math.sin(2 * Math.PI * 329.6 * t) + Math.sin(2 * Math.PI * 392 * t)) + 0.5 * kick(t, 128);
+  return [s, s * 0.9];
+});
+
+// --- serve the production build
+const port = 4300 + Math.floor(Math.random() * 500);
+const server = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], { cwd: join(here, '../..'), stdio: 'pipe' });
+process.on('exit', () => server.kill());
+await new Promise((resolve, reject) => {
+  server.stdout.on('data', (d) => String(d).includes(String(port)) && resolve());
+  server.on('exit', (c) => reject(new Error(`preview exited ${c}`)));
+  setTimeout(() => reject(new Error('preview timeout')), 20000);
+});
+
+let failures = 0;
+const check = (ok, msg) => { console.log(`${ok ? '  ok  ' : '  FAIL'} ${msg}`); if (!ok) failures++; };
+
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+try {
+  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto(`http://localhost:${port}/`);
+  await page.screenshot({ path: join(out, '0-power.png') });
+  await page.getByRole('button', { name: 'POWER ON' }).click();
+  await page.waitForFunction(() => window.hdj.store.get().status === 'running', null, { timeout: 15000 });
+  const tel = () => page.evaluate(() => window.hdj.store.get().telemetry);
+  check(true, 'engine powered on (AudioWorklet + WASM running)');
+
+  // import through the tray's file input, then load with the row buttons
+  await page.locator('.tray input[type=file]').setInputFiles([fileA, fileB]);
+  const rowA = page.locator('.tray-row', { hasText: 'Kick Bass' });
+  const rowB = page.locator('.tray-row', { hasText: 'Chord Pulse' });
+  await rowA.getByRole('button', { name: '→ A' }).click();
+  await rowB.getByRole('button', { name: '→ B' }).click();
+  await page.waitForFunction(() => window.hdj.store.get().telemetry.decks.every((d) => d.loaded), null, { timeout: 20000 });
+  await page.waitForFunction(() => window.hdj.store.get().decks.every((d) => d.waveform), null, { timeout: 20000 });
+  check(true, 'both decks loaded and waveforms analysed');
+  const titles = await page.locator('.deck-title').allTextContents();
+  check(titles[0] === 'Kick Bass 124' && titles[1] === 'Chord Pulse 128', `titles parsed from file names: ${titles.join(' | ')}`);
+
+  // TEST 1: play both decks with the PLAY buttons
+  const playButtons = page.locator('.btn-play');
+  await playButtons.nth(0).click();
+  await playButtons.nth(1).click();
+  await page.waitForTimeout(1500);
+  let t = await tel();
+  check(t.decks[0].playing && t.decks[1].playing, 'TEST 1: both decks playing simultaneously');
+  check(t.decks[0].position > 1.0 && t.decks[1].position > 1.0, `positions advancing (${t.decks[0].position.toFixed(2)} s, ${t.decks[1].position.toFixed(2)} s)`);
+  check(Math.max(...t.mixer.channelPeak[0]) > 0.1 && Math.max(...t.mixer.channelPeak[1]) > 0.1, 'both channels carry signal');
+  check(Math.max(...t.mixer.masterPeak) > 0.1, `master output carries the mix (peak ${Math.max(...t.mixer.masterPeak).toFixed(2)})`);
+
+  // TEST 2: tempo fader on deck B (+3.2% via keyboard on the fader)
+  const tempoB = page.getByRole('slider', { name: 'Deck B tempo' });
+  await tempoB.focus();
+  for (let i = 0; i < 160; i++) await page.keyboard.press('ArrowDown'); // inverted fader: down = faster
+  await page.waitForTimeout(400);
+  t = await tel();
+  check(Math.abs(t.decks[1].tempo - 1.032) < 0.002, `deck B tempo ${(100 * (t.decks[1].tempo - 1)).toFixed(2)}%`);
+  check(t.decks[1].voice === 'stretch' && t.decks[1].keyLock, 'deck B switched to key-locked time-stretch voice');
+
+  // key shift +2 on deck B
+  const deckB = page.locator('section.deck[data-deck=B]');
+  await deckB.getByRole('button', { name: 'key up' }).click();
+  await deckB.getByRole('button', { name: 'key up' }).click();
+  await page.waitForTimeout(200);
+  t = await tel();
+  check(t.decks[1].keyShift === 2, 'deck B key shift +2');
+
+  // TEST 5: crossfader to A then B
+  const xf = page.getByRole('slider', { name: 'Crossfader' });
+  await xf.focus();
+  await page.keyboard.press('Home');
+  for (let i = 0; i < 100; i++) await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(400);
+  t = await tel();
+  check(t.mixer.crossfader <= -0.99, `crossfader full A (${t.mixer.crossfader.toFixed(2)})`);
+
+  // hot cue + loop on deck A
+  const deckA = page.locator('section.deck[data-deck=A]');
+  await deckA.locator('.hotcue').first().click();
+  await page.waitForTimeout(100);
+  await deckA.getByRole('button', { name: 'IN', exact: true }).click();
+  await page.waitForTimeout(968); // ~2 beats at 124 BPM
+  await deckA.getByRole('button', { name: 'OUT', exact: true }).click();
+  await page.waitForTimeout(1500);
+  t = await tel();
+  check(t.decks[0].hotCues[0] > 0, `hot cue A set at ${t.decks[0].hotCues[0].toFixed(2)} s`);
+  check(t.decks[0].loopActive && t.decks[0].position >= t.decks[0].loopStart && t.decks[0].position <= t.decks[0].loopEnd,
+    `deck A looping ${t.decks[0].loopStart.toFixed(2)}–${t.decks[0].loopEnd.toFixed(2)} s`);
+
+  await page.screenshot({ path: join(out, '1-console-playing.png') });
+
+  // emergency cut on B
+  await page.locator('.btn-cut').nth(1).click();
+  await page.waitForTimeout(300);
+  t = await tel();
+  check(t.mixer.channelMute[1] && t.decks[1].playing, 'emergency CUT mutes channel B while it keeps playing');
+
+  // settings drawer
+  await page.getByRole('button', { name: 'Settings and diagnostics' }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, '2-diagnostics.png') });
+  t = await tel();
+  check(t.dsp.load > 0 && t.dsp.load < 0.8, `DSP load reported ${(t.dsp.load * 100).toFixed(1)}%`);
+  check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' / ') : ''}`);
+} finally {
+  await browser.close();
+  server.kill();
+}
+console.log(failures ? `\n${failures} e2e failure(s)` : '\nall e2e checks passed');
+process.exit(failures ? 1 : 0);

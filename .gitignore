@@ -1,0 +1,7 @@
+node_modules/
+.toolchain/
+build/
+dist/
+*.log
+.DS_Store
+app/tests/e2e/out/

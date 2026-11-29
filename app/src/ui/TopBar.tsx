@@ -1,0 +1,85 @@
+import { engine } from '../engine/EngineClient.ts';
+import { useStore } from '../state/store.ts';
+import { actions, ui } from '../state/uiState.ts';
+import { Knob } from './controls.tsx';
+import { Meter } from './Meter.tsx';
+
+export function TopBar() {
+  const status = useStore(engine.store, (s) => s.status);
+  const sampleRate = useStore(engine.store, (s) => s.sampleRate);
+  const baseLatency = useStore(engine.store, (s) => s.baseLatency);
+  const outputLatency = useStore(engine.store, (s) => s.outputLatency);
+  const load = useStore(engine.store, (s) => s.telemetry.dsp.load);
+  const overloads = useStore(engine.store, (s) => s.telemetry.dsp.overloads);
+  const devices = useStore(engine.store, (s) => s.devices);
+  const sinkId = useStore(engine.store, (s) => s.sinkId);
+  const sinkSupported = useStore(engine.store, (s) => s.sinkSupported);
+  const master = useStore(ui, (s) => s.master);
+  const masterDb = master <= 0.001 ? '-∞' : (40 * Math.log10(master / 0.8)).toFixed(1);
+  const latencyMs = (baseLatency + outputLatency) * 1000;
+
+  return (
+    <header className="topbar">
+      <div className="logo" aria-label="HYBRID DJ PRO">
+        <span className="logo-mark" aria-hidden>◐</span>
+        <span className="logo-text">HYBRID<b>DJ</b>PRO</span>
+      </div>
+
+      <div className="topbar-group">
+        <Knob label="MASTER" value={master} defaultValue={0.8} onChange={actions.setMaster} display={`${masterDb} dB`} size={34} />
+        <Meter source={(t) => t.mixer.masterPeak} className="meter-top" label="Master output level" />
+      </div>
+
+      <div className="topbar-group grow" />
+
+      <label className="topbar-field">
+        <span>OUTPUT</span>
+        <select
+          value={sinkId || 'default'}
+          disabled={!sinkSupported || status !== 'running'}
+          onChange={(e) => void engine.setOutputDevice(e.target.value)}
+          title={sinkSupported ? 'Audio output device' : 'This browser cannot select output devices (system default is used)'}
+        >
+          {devices.length === 0 && <option value="default">System default</option>}
+          {devices.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.label}
+            </option>
+          ))}
+        </select>
+        {devices.length > 0 && devices.every((d) => !/\w{3,}/.test(d.label.replace(/^Output \d+$/, ''))) && (
+          <button type="button" className="btn-link" onClick={() => void engine.refreshDevices(true)} title="Browsers hide device names until audio permission is granted">
+            names
+          </button>
+        )}
+      </label>
+
+      <label className="topbar-field">
+        <span>RATE</span>
+        <select value={sampleRate || 48000} disabled={status !== 'running'} onChange={(e) => void engine.setSampleRate(Number(e.target.value))}>
+          <option value={44100}>44.1 kHz</option>
+          <option value={48000}>48 kHz</option>
+        </select>
+      </label>
+
+      <div className="stat" title="Output latency reported by the browser (base + output)">
+        <span>LATENCY</span>
+        <b>{status === 'running' ? `${latencyMs.toFixed(1)} ms` : '—'}</b>
+      </div>
+      <div className="stat" title={`Audio-thread DSP load. Overloaded render quanta: ${overloads}`}>
+        <span>DSP</span>
+        <div className="cpu-bar">
+          <div style={{ width: `${Math.min(100, load * 100)}%`, background: load > 0.7 ? '#ff3b3b' : load > 0.45 ? '#ffc23d' : '#3ddc84' }} />
+        </div>
+        <b>{status === 'running' ? `${(load * 100).toFixed(0)}%` : '—'}</b>
+      </div>
+      <div className={`status status-${status}`} title={`Audio engine: ${status}`}>
+        <i />
+        {status === 'running' ? 'AUDIO OK' : status.toUpperCase()}
+      </div>
+      <button type="button" className="btn-icon" onClick={() => ui.set((s) => ({ settingsOpen: !s.settingsOpen }))} aria-label="Settings and diagnostics" title="Settings & diagnostics">
+        ⚙
+      </button>
+    </header>
+  );
+}

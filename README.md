@@ -1,0 +1,101 @@
+# HYBRID DJ PRO
+
+Professional DJ mixing software with a real-time C++ audio engine — two independent decks
+with real time-stretching (tempo without pitch) and pitch-shifting (key without tempo), a
+central mixer, and (from Phase 5) an AI Smart Transition engine that drives the same mixer.
+
+**Current status: Phase 1 complete** — architecture, audio engine, two fully working decks,
+minimal mixer, professional UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
+design, pipeline, engine choice, roadmap and risks, [docs/TESTING.md](docs/TESTING.md) for
+the acceptance-test status and [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for what is not
+there yet.
+
+![console](docs/images/console.png)
+
+## What works now (Phase 1)
+
+* **Engine**: C++17 core compiled to WebAssembly, running inside an AudioWorklet on the
+  browser's real-time audio thread. Every sample is produced by the engine (no
+  `playbackRate`, no browser playback nodes).
+* **Two independent decks**: load (button, drag-and-drop, track tray), play/pause, CDJ-style
+  CUE (set / back-cue / hold-to-preview), 8 hot cues, loop in/out/exit/reloop/halve/double,
+  click-to-seek overview, scrollable detail waveform (RGB frequency colouring), jog wheel
+  (visual platter + pitch bend), tempo fader ±8/16/50 %, **key lock** (Signalsmith Stretch),
+  **key shift −12…+12 semitones**, pitch-bend buttons. Unity tempo is bit-exact.
+* **Mixer (Phase 1 part)**: channel faders, pre-fader meters, emergency CUT (3 ms de-click),
+  constant-power crossfader, master level, look-ahead safety limiter (−0.3 dBFS), master
+  meters with LIM/OVER lamps.
+* **System**: output-device selection, 44.1/48 kHz, latency, DSP load, status,
+  diagnostics drawer with event log, keyboard shortcuts.
+* **Formats**: MP3, WAV, FLAC, AAC/M4A, OGG via the browser decoder; AIFF/AIFF-C via a built-in parser.
+
+## Quick start
+
+Requirements: Node.js ≥ 22, a Chromium-based browser (Chrome/Edge recommended; Firefox
+works without output-device selection).
+
+```bash
+cd app
+npm install
+npm run dev          # http://localhost:5173  → click POWER ON, then load tracks
+```
+
+Production build: `npm run build` (output in `app/dist/`, a static site; serve it over
+http(s) — AudioWorklets do not run from `file://`). `npm run preview` serves the build.
+
+The compiled engine (`app/public/engine/hdj-engine.wasm`) is committed, so a C++
+toolchain is only needed when you change the engine.
+
+## Building the engine
+
+```bash
+# WebAssembly (downloads the WASI SDK into ./.toolchain on first run)
+./scripts/build-wasm.sh
+
+# Native build + acceptance tests + offline renderer
+cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+cmake --build engine/build -j
+./engine/build/hdj_tests engine/build/test-output
+```
+
+After editing `engine/include/hdj/Protocol.h`, run `npm run protocol` in `app/` (done
+automatically by `dev`/`build`) to regenerate the TypeScript protocol.
+
+## Tests
+
+```bash
+./engine/build/hdj_tests engine/build/test-output   # 68 measured checks on rendered audio
+cd app && npm test                                  # WASM integration tests
+cd app && npm run build && npm run e2e              # real browser end-to-end
+```
+
+## Project structure
+
+```
+engine/                 C++ audio engine (host-agnostic)
+  include/hdj/          Engine, Deck, Voices, Mixer, Track, Protocol (single source of truth), C ABI
+  src/                  implementation
+  tests/                offline acceptance tests (render + measure)
+  tools/hdj_render.cpp  offline two-deck mix renderer
+  third_party/          Signalsmith Stretch + Linear (MIT, vendored)
+app/                    React + TypeScript application (Vite)
+  public/engine/        compiled hdj-engine.wasm
+  src/engine/           EngineClient, AudioWorklet processor, WASM wrapper, generated protocol
+  src/analysis/         analysis Web Worker (waveforms; BPM/key in later phases)
+  src/audio/            decoding (incl. AIFF) and tag reading
+  src/ui/, src/state/   interface
+  tests/                WASM integration tests, browser e2e
+scripts/                WASM build, toolchain fetch, protocol generator
+docs/                   architecture, testing, limitations
+```
+
+## Keyboard
+
+`Q`/`P` cue A/B · `W`/`O` play A/B · `1–4`/`7–0` hot cues · `A`/`L` loop in ·
+`S`/`;` loop out · `D`/`'` reloop/exit · `Z`/`X`/`C` crossfader A/B/centre ·
+shift-click a hot cue to delete it.
+
+## Licences
+
+Application code: see repository owner. Vendored: Signalsmith Stretch and Signalsmith
+Linear (MIT) — see `engine/third_party/`.

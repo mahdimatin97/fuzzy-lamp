@@ -1,0 +1,381 @@
+// Main-thread facade over the audio engine. The UI — and later the AI Smart Transition
+// engine — talk ONLY to this class; it forwards commands to the AudioWorklet and exposes
+// engine telemetry through a store. It knows nothing about React.
+
+import workletUrl from './worklet/engine-processor.ts?worker&url';
+import AnalysisWorker from '../analysis/analysis.worker.ts?worker';
+import { DeckCommand, MixerCommand } from './protocol.generated.ts';
+import type { FromEngine, ToEngine } from './messages.ts';
+import { NUM_DECKS, emptyDeck, type EngineTelemetry } from './types.ts';
+import { createStore } from '../state/store.ts';
+import { decodeAudioFile } from '../audio/decode.ts';
+import { readMetadata, type TrackMeta } from '../audio/metadata.ts';
+import type { WaveformData } from '../analysis/waveform.ts';
+
+export type EngineStatus = 'off' | 'starting' | 'running' | 'suspended' | 'error';
+
+export interface DeckInfo {
+  meta: TrackMeta | null;
+  file: File | null;
+  waveform: WaveformData | null;
+  loading: null | { stage: 'reading' | 'decoding' | 'uploading'; progress: number; name: string };
+  error: string | null;
+  loadId: number;
+}
+
+export interface OutputDevice {
+  id: string;
+  label: string;
+}
+
+export interface EngineState {
+  status: EngineStatus;
+  error: string | null;
+  sampleRate: number;
+  requestedSampleRate: number | null;
+  baseLatency: number;
+  outputLatency: number;
+  sinkId: string;
+  sinkSupported: boolean;
+  devices: OutputDevice[];
+  memoryBytes: number;
+  telemetry: EngineTelemetry;
+  telemetryAt: number; // performance.now() when telemetry arrived
+  decks: DeckInfo[];
+  log: { time: number; level: 'info' | 'warn' | 'error'; message: string }[];
+}
+
+const emptyTelemetry = (): EngineTelemetry => ({
+  frame: 0,
+  sampleRate: 0,
+  decks: Array.from({ length: NUM_DECKS }, emptyDeck),
+  mixer: {
+    channelPeak: Array.from({ length: NUM_DECKS }, () => [0, 0] as [number, number]),
+    masterPeak: [0, 0],
+    limiterGain: 1,
+    clipped: false,
+    channelFader: new Array(NUM_DECKS).fill(1),
+    channelMute: new Array(NUM_DECKS).fill(false),
+    crossfader: 0,
+    masterLevel: 0.8,
+  },
+  dsp: { load: 0, peakLoad: 0, overloads: 0 },
+});
+
+const emptyDeckInfo = (): DeckInfo => ({ meta: null, file: null, waveform: null, loading: null, error: null, loadId: 0 });
+
+type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void>; sinkId?: string };
+
+export class EngineClient {
+  readonly store = createStore<EngineState>({
+    status: 'off',
+    error: null,
+    sampleRate: 0,
+    requestedSampleRate: null,
+    baseLatency: 0,
+    outputLatency: 0,
+    sinkId: '',
+    sinkSupported: false,
+    devices: [],
+    memoryBytes: 0,
+    telemetry: emptyTelemetry(),
+    telemetryAt: 0,
+    decks: Array.from({ length: NUM_DECKS }, emptyDeckInfo),
+    log: [],
+  });
+
+  private ctx: SinkContext | null = null;
+  private node: AudioWorkletNode | null = null;
+  private wasmBytes: ArrayBuffer | null = null;
+  private analysis: Worker | null = null;
+  private analysisId = 0;
+  private analysisWaiters = new Map<number, (w: WaveformData) => void>();
+  private loadResolvers = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
+  private nextLoadId = 1;
+
+  // ------------------------------------------------------------------ lifecycle
+
+  async start(sampleRate?: number): Promise<void> {
+    if (this.ctx) return;
+    this.store.set({ status: 'starting', error: null, requestedSampleRate: sampleRate ?? null });
+    try {
+      this.wasmBytes ??= await (await fetch(`${import.meta.env.BASE_URL}engine/hdj-engine.wasm`)).arrayBuffer();
+      const ctx = new AudioContext({ latencyHint: 'interactive', ...(sampleRate ? { sampleRate } : {}) }) as SinkContext;
+      this.ctx = ctx;
+      await ctx.audioWorklet.addModule(workletUrl);
+      const node = new AudioWorkletNode(ctx, 'hdj-engine', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        processorOptions: { wasmBytes: this.wasmBytes.slice(0) },
+      });
+      this.node = node;
+      const ready = new Promise<void>((resolve, reject) => {
+        node.port.onmessage = (e: MessageEvent<FromEngine>) => {
+          if (e.data.type === 'ready') {
+            this.store.set({ memoryBytes: e.data.memoryBytes });
+            resolve();
+          } else if (e.data.type === 'error') reject(new Error(e.data.message));
+          this.onMessage(e.data);
+        };
+      });
+      node.onprocessorerror = () => this.fail('audio processor crashed');
+      node.connect(ctx.destination);
+      if (ctx.state !== 'running') await ctx.resume();
+      await ready;
+      ctx.onstatechange = () => this.updateContextInfo();
+      if (this.store.get().sinkId && ctx.setSinkId) await ctx.setSinkId(this.store.get().sinkId).catch(() => {});
+      this.updateContextInfo();
+      this.log('info', `engine running at ${ctx.sampleRate} Hz (base latency ${(ctx.baseLatency * 1000).toFixed(1)} ms)`);
+      void this.refreshDevices();
+      navigator.mediaDevices?.addEventListener?.('devicechange', () => void this.refreshDevices());
+    } catch (err) {
+      this.fail(`could not start audio engine: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    }
+  }
+
+  private async stop(): Promise<void> {
+    this.node?.disconnect();
+    this.node = null;
+    await this.ctx?.close().catch(() => {});
+    this.ctx = null;
+  }
+
+  private fail(message: string): void {
+    this.log('error', message);
+    this.store.set({ status: 'error', error: message });
+  }
+
+  private log(level: 'info' | 'warn' | 'error', message: string): void {
+    this.store.set((s) => ({ log: [...s.log.slice(-199), { time: Date.now(), level, message }] }));
+  }
+
+  private updateContextInfo(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const status: EngineStatus = ctx.state === 'running' ? 'running' : ctx.state === 'suspended' ? 'suspended' : 'off';
+    this.store.set({
+      status: this.store.get().status === 'error' ? 'error' : status,
+      sampleRate: ctx.sampleRate,
+      baseLatency: ctx.baseLatency ?? 0,
+      outputLatency: ctx.outputLatency ?? 0,
+      sinkSupported: typeof ctx.setSinkId === 'function',
+      sinkId: ctx.sinkId ?? this.store.get().sinkId,
+    });
+  }
+
+  async resume(): Promise<void> {
+    await this.ctx?.resume();
+    this.updateContextInfo();
+  }
+
+  /** Switch 44.1 / 48 kHz: restarts the engine and reloads both decks, keeping their state. */
+  async setSampleRate(rate: number): Promise<void> {
+    if (this.ctx && this.ctx.sampleRate === rate) return;
+    const before = this.store.get();
+    const snapshot = before.telemetry.decks.map((d, i) => ({ d, file: before.decks[i].file }));
+    const mixer = before.telemetry.mixer;
+    await this.stop();
+    this.store.set({ status: 'off', telemetry: emptyTelemetry() });
+    await this.start(rate);
+    for (let ch = 0; ch < NUM_DECKS; ch++) {
+      this.setChannelFader(ch, mixer.channelFader[ch]);
+      this.setChannelMute(ch, mixer.channelMute[ch]);
+    }
+    this.setCrossfader(mixer.crossfader);
+    this.setMasterLevel(mixer.masterLevel);
+    await Promise.all(
+      snapshot.map(async ({ d, file }, deck) => {
+        if (!file) return;
+        await this.loadFile(deck, file);
+        this.setTempo(deck, d.tempo);
+        this.setKeyShift(deck, d.keyShift);
+        this.setKeyLock(deck, d.keyLock);
+        this.seek(deck, d.position);
+        d.hotCues.forEach((t, i) => t >= 0 && this.send({ type: 'deck', deck, cmd: DeckCommand.SetHotCue, a: i, b: t }));
+        if (d.loopStart >= 0 && d.loopEnd > d.loopStart) this.setLoop(deck, d.loopStart, d.loopEnd, d.loopActive);
+        if (d.playing) this.play(deck);
+      }),
+    );
+    this.log('info', `sample rate changed to ${rate} Hz`);
+  }
+
+  async refreshDevices(requestLabels = false): Promise<void> {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      if (requestLabels) {
+        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+        s.getTracks().forEach((t) => t.stop());
+      }
+      const all = await navigator.mediaDevices.enumerateDevices();
+      const outs = all.filter((d) => d.kind === 'audiooutput');
+      this.store.set({
+        devices: outs.map((d, i) => ({ id: d.deviceId, label: d.label || (d.deviceId === 'default' ? 'System default' : `Output ${i + 1}`) })),
+      });
+    } catch (err) {
+      this.log('warn', `could not list audio outputs: ${String(err)}`);
+    }
+  }
+
+  async setOutputDevice(id: string): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx?.setSinkId) {
+      this.log('warn', 'this browser cannot route audio to a specific output device');
+      return;
+    }
+    try {
+      await ctx.setSinkId(id === 'default' ? '' : id);
+      this.store.set({ sinkId: id });
+      this.updateContextInfo();
+      this.log('info', `output device: ${this.store.get().devices.find((d) => d.id === id)?.label ?? id}`);
+    } catch (err) {
+      this.log('error', `could not switch output device: ${String(err)}`);
+    }
+  }
+
+  // ------------------------------------------------------------------ messages
+
+  private send(msg: ToEngine, transfer: Transferable[] = []): void {
+    this.node?.port.postMessage(msg, transfer);
+  }
+
+  private onMessage(msg: FromEngine): void {
+    switch (msg.type) {
+      case 'telemetry':
+        this.store.set({ telemetry: msg.telemetry, telemetryAt: performance.now() });
+        break;
+      case 'error':
+        this.fail(msg.message);
+        break;
+      case 'loadProgress':
+        this.patchDeck(msg.deck, (d) =>
+          d.loadId === msg.loadId && d.loading ? { loading: { ...d.loading, stage: 'uploading', progress: msg.progress } } : {},
+        );
+        break;
+      case 'loaded':
+        this.loadResolvers.get(msg.loadId)?.resolve();
+        this.loadResolvers.delete(msg.loadId);
+        break;
+      case 'loadFailed':
+        this.loadResolvers.get(msg.loadId)?.reject(new Error(msg.reason));
+        this.loadResolvers.delete(msg.loadId);
+        break;
+    }
+  }
+
+  private patchDeck(deck: number, fn: (d: DeckInfo) => Partial<DeckInfo>): void {
+    this.store.set((s) => {
+      const decks = s.decks.slice();
+      decks[deck] = { ...decks[deck], ...fn(decks[deck]) };
+      return { decks };
+    });
+  }
+
+  // ------------------------------------------------------------------ loading
+
+  private waveform(left: Float32Array, right: Float32Array, sampleRate: number): Promise<WaveformData> {
+    this.analysis ??= new AnalysisWorker();
+    this.analysis.onmessage = (e: MessageEvent<{ id: number; waveform: WaveformData }>) => {
+      this.analysisWaiters.get(e.data.id)?.(e.data.waveform);
+      this.analysisWaiters.delete(e.data.id);
+    };
+    const id = ++this.analysisId;
+    return new Promise((resolve) => {
+      this.analysisWaiters.set(id, resolve);
+      const l = left.slice(), r = right.slice();
+      this.analysis!.postMessage({ id, left: l, right: r, sampleRate }, [l.buffer, r.buffer]);
+    });
+  }
+
+  /** Decodes a file and loads it into a deck. Resolves when the deck can play it. */
+  async loadFile(deck: number, file: File): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx || !this.node) throw new Error('engine not running');
+    const loadId = this.nextLoadId++;
+    this.patchDeck(deck, () => ({ loadId, error: null, loading: { stage: 'reading', progress: 0, name: file.name } }));
+    const current = () => this.store.get().decks[deck].loadId === loadId;
+    try {
+      const data = await file.arrayBuffer();
+      if (!current()) return;
+      const meta = readMetadata(file.name, data);
+      this.patchDeck(deck, (d) => (d.loading ? { loading: { ...d.loading, stage: 'decoding' } } : {}));
+      const audio = await decodeAudioFile(ctx, data);
+      if (!current()) return;
+      const waveformPromise = this.waveform(audio.left, audio.right, audio.sampleRate);
+      this.patchDeck(deck, (d) => (d.loading ? { loading: { ...d.loading, stage: 'uploading', progress: 0 } } : {}));
+      const loaded = new Promise<void>((resolve, reject) => this.loadResolvers.set(loadId, { resolve, reject }));
+      this.send(
+        { type: 'load', deck, loadId, sampleRate: audio.sampleRate, left: audio.left, right: audio.right },
+        [audio.left.buffer, audio.right.buffer],
+      );
+      await loaded;
+      if (!current()) return;
+      this.patchDeck(deck, () => ({ meta, file, loading: null, waveform: null }));
+      this.log(
+        'info',
+        `deck ${'AB'[deck]}: ${meta.artist ? meta.artist + ' – ' : ''}${meta.title} ` +
+          `(${audio.duration.toFixed(1)} s, ${audio.sourceSampleRate} Hz ${audio.sourceChannels}ch)`,
+      );
+      const waveform = await waveformPromise;
+      if (current()) this.patchDeck(deck, () => ({ waveform }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (current()) this.patchDeck(deck, () => ({ loading: null, error: `could not load ${file.name}: ${message}` }));
+      this.log('error', `deck ${'AB'[deck]}: could not load ${file.name}: ${message}`);
+      throw err;
+    }
+  }
+
+  // ------------------------------------------------------------------ deck commands
+
+  private deck(deck: number, cmd: number, a = 0, b = 0, c = 0): void {
+    this.send({ type: 'deck', deck, cmd, a, b, c });
+  }
+  play(d: number) { this.deck(d, DeckCommand.Play); }
+  pause(d: number) { this.deck(d, DeckCommand.Pause); }
+  togglePlay(d: number) { this.deck(d, DeckCommand.TogglePlay); }
+  cueDown(d: number) { this.deck(d, DeckCommand.CueDown); }
+  cueUp(d: number) { this.deck(d, DeckCommand.CueUp); }
+  seek(d: number, seconds: number) { this.deck(d, DeckCommand.Seek, seconds); }
+  hotCue(d: number, i: number) { this.deck(d, DeckCommand.HotCue, i); }
+  clearHotCue(d: number, i: number) { this.deck(d, DeckCommand.ClearHotCue, i); }
+  loopIn(d: number) { this.deck(d, DeckCommand.LoopIn); }
+  loopOut(d: number) { this.deck(d, DeckCommand.LoopOut); }
+  loopExit(d: number) { this.deck(d, DeckCommand.LoopExit); }
+  reloop(d: number) { this.deck(d, DeckCommand.Reloop); }
+  setLoop(d: number, start: number, end: number, active: boolean) { this.deck(d, DeckCommand.SetLoop, start, end, active ? 1 : 0); }
+  scaleLoop(d: number, factor: number) { this.deck(d, DeckCommand.ScaleLoop, factor); }
+  setTempo(d: number, ratio: number) { this.deck(d, DeckCommand.SetTempo, ratio); }
+  setBend(d: number, amount: number) { this.deck(d, DeckCommand.SetBend, amount); }
+  setKeyShift(d: number, semitones: number) { this.deck(d, DeckCommand.SetKeyShift, semitones); }
+  setKeyLock(d: number, on: boolean) { this.deck(d, DeckCommand.SetKeyLock, on ? 1 : 0); }
+  eject(d: number) {
+    this.deck(d, DeckCommand.Unload);
+    this.patchDeck(d, () => emptyDeckInfo());
+  }
+
+  // ------------------------------------------------------------------ mixer commands
+
+  private mixer(cmd: number, channel = 0, value = 0): void {
+    this.send({ type: 'mixer', cmd, channel, value });
+  }
+  setChannelFader(ch: number, pos: number) { this.mixer(MixerCommand.ChannelFader, ch, pos); }
+  setChannelMute(ch: number, muted: boolean) { this.mixer(MixerCommand.ChannelMute, ch, muted ? 1 : 0); }
+  setCrossfader(pos: number) { this.mixer(MixerCommand.Crossfader, 0, pos); }
+  setMasterLevel(pos: number) { this.mixer(MixerCommand.MasterLevel, 0, pos); }
+
+  /** Position extrapolated to "now" from the last telemetry, for smooth 60 fps visuals. */
+  livePosition(deck: number): number {
+    const s = this.store.get();
+    const d = s.telemetry.decks[deck];
+    if (!d.playing) return d.position;
+    let pos = d.position + (d.rate * (performance.now() - s.telemetryAt)) / 1000;
+    if (d.loopActive && d.loopEnd > d.loopStart && pos >= d.loopEnd) {
+      pos = d.loopStart + ((pos - d.loopEnd) % (d.loopEnd - d.loopStart));
+    }
+    return Math.min(pos, d.duration);
+  }
+}
+
+export const engine = new EngineClient();

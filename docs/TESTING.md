@@ -1,0 +1,32 @@
+# Testing
+
+Three layers, all runnable headless (no sound card needed):
+
+| Layer | Command | What it proves |
+|---|---|---|
+| Native engine acceptance tests | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
+| WASM integration tests | `cd app && npm test` | The exact `hdj-engine.wasm` shipped to the browser, driven through the same `WasmEngine`/`TrackUpload` code as the AudioWorklet, in 128-frame quanta. |
+| Browser end-to-end | `cd app && npm run build && npm run e2e` | Real Chromium + AudioWorklet: power on, import files through the UI, load decks, press PLAY/CUE/hot cue/loop/CUT buttons, move faders; asserts on live engine telemetry; saves screenshots to `app/tests/e2e/out/`. Needs Playwright (`npm i -D playwright` if not installed globally). |
+
+Offline mixing of your own files: `./engine/build/hdj_render A.wav B.wav mix.wav --b-start 10
+--xfade-start 12 --xfade-len 8 --tempo-b 1.03 --key-b -1` (inputs must share a sample rate).
+
+## Acceptance criteria status (brief §13)
+
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Two songs simultaneously | ✅ Phase 1 | native `testTwoDecksSimultaneous`, wasm test 1, e2e "TEST 1" |
+| 2 | Deck B BPM change without pitch change | ✅ Phase 1 | native `testTempoWithoutPitch` (0.92/1.08/1.25×: 440 Hz ± 1 Hz, duration exact), wasm test 2, e2e |
+| 3 | Deck B key change without tempo change | ✅ Phase 1 | native `testKeyWithoutTempo` (−5…+12 st within 10 cents, position exact), wasm test 2, e2e |
+| 4 | Sync BPM + beat phase | ⏳ Phase 4 | needs beat tracking; position tracking it relies on is already verified (≤ 4 ms) |
+| 5 | Crossfader blend in real time | ✅ Phase 1 | native `testCrossfader` (isolation > 60 dB at the ends, constant power ±1 dB, click-free), e2e |
+| 6 | Bass swap transition | ⏳ Phase 2 (EQ) / 5 | |
+| 7 | Smart Switch automatic transition | ⏳ Phase 5 | |
+| 8 | Switch Manual/AI without interrupting playback | ⏳ Phase 5 | architecture guarantees it (same engine, only the command source changes) |
+| 9 | Analyse BPM and key of several files | ⏳ Phase 4/6 | |
+| 10 | Output is real mixed audio | ✅ Phase 1 | all native tests analyse rendered PCM; `hdj_render` writes the mix to WAV; e2e reads post-limiter master peaks from the engine |
+
+Additional Phase 1 checks: bit-exact playback at 1.0×, vinyl mode, tempo+key independence,
+latency-compensated position, click-free hot-cue jumps / voice switches / loop wraps,
+CDJ cue semantics, loops in both voices, emergency cut (silent within 4 ms, click-free),
+limiter ceiling (−0.3 dBFS, never exceeded), end-of-track stop, block-size independence.
