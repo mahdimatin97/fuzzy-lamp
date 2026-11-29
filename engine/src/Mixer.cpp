@@ -69,6 +69,7 @@ void ChannelStrip::prepare(double sampleRate) {
     mute_.setLength(int(0.003 * sampleRate));
     eq_.prepare(sampleRate);
     filter_.prepare(sampleRate);
+    echo_.prepare(sampleRate);
     setFader(faderPos_);
     setTrim(trimDb_);
     gain_.snap(gain_.target());
@@ -111,6 +112,7 @@ void ChannelStrip::processPostFader(float *l, float *r, int n, float xfGain) {
         l[i] *= g;
         r[i] *= g;
     }
+    echo_.process(l, r, n);  // post-fader: the tail rings on after the fader/crossfader closes
 }
 
 // ------------------------------------------------------------------ mixer
@@ -185,6 +187,18 @@ void Mixer::process(float *const *deckL, float *const *deckR, float *outL, float
             outR[i] += deckR[d][i];
         }
     }
+    if (previewL_ && previewToMaster_) {
+        for (int i = 0; i < n; ++i) {
+            outL[i] += previewL_[i];
+            outR[i] += previewR_[i];
+        }
+    } else if (previewL_) {
+        for (int i = 0; i < n; ++i) {
+            cueL_[i] += previewL_[i];
+            cueR_[i] += previewR_[i];
+        }
+    }
+    previewL_ = previewR_ = nullptr;
     for (int i = 0; i < n; ++i) {
         const float g = master_.next();
         outL[i] *= g;

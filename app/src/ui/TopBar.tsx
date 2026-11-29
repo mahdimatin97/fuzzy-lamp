@@ -3,6 +3,7 @@ import { useStore } from '../state/store.ts';
 import { actions, ui } from '../state/uiState.ts';
 import { Knob } from './controls.tsx';
 import { Meter } from './Meter.tsx';
+import { smart, smartActions } from '../ai/smartDj.ts';
 
 export function TopBar() {
   const status = useStore(engine.store, (s) => s.status);
@@ -31,6 +32,7 @@ export function TopBar() {
       </div>
 
       <MasterBpm />
+      <ModeSwitch />
       <div className="topbar-group grow" />
 
       <label className="topbar-field">
@@ -98,6 +100,17 @@ function MasterBpm() {
       <span>MASTER</span>
       <b>{m ? (m.d.gridBpm * m.d.rate).toFixed(1) : '—'}</b>
       <span>BPM{m ? ` · ${'AB'[m.i]}` : ''}</span>
+    </div>
+  );
+}
+
+/** MANUAL / AI SMART DJ: only changes who drives the mixer — playback is never interrupted. */
+function ModeSwitch() {
+  const mode = useStore(smart, (s) => s.mode);
+  return (
+    <div className="mode-switch" role="radiogroup" aria-label="Operating mode">
+      <button type="button" role="radio" aria-checked={mode === 'manual'} className={mode === 'manual' ? 'is-on' : ''} onClick={() => smartActions.setMode('manual')}>MANUAL</button>
+      <button type="button" role="radio" aria-checked={mode === 'ai'} className={`ai ${mode === 'ai' ? 'is-on' : ''}`} onClick={() => smartActions.setMode('ai')}>AI SMART DJ</button>
     </div>
   );
 }

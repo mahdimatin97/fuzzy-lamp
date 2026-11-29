@@ -10,7 +10,10 @@ export type ToEngine =
   // lanes with start/end in seconds relative to the moment the worklet receives the message
   // (relative = true) or absolute engine frames (relative = false)
   | { type: 'automate'; lanes: AutomationLane[]; relative: boolean; requestId?: number }
-  | { type: 'cancelAutomation'; param: number; channel: number };
+  | { type: 'cancelAutomation'; param: number; channel: number }
+  | { type: 'schedule'; events: { frame: number; deck: number; cmd: number; a?: number; b?: number; c?: number }[] }
+  | { type: 'cancelEvents' }
+  | { type: 'previewLoad'; left: Float32Array; right: Float32Array; play: boolean; toMaster: boolean };
 
 export type FromEngine =
   | { type: 'ready'; sampleRate: number; protocolVersion: number; memoryBytes: number }
@@ -19,7 +22,8 @@ export type FromEngine =
   | { type: 'loaded'; deck: number; loadId: number; frames: number }
   | { type: 'loadFailed'; deck: number; loadId: number; reason: string }
   | { type: 'telemetry'; telemetry: EngineTelemetry }
-  | { type: 'automated'; requestId: number; accepted: number; rejected: number; startFrame: number };
+  | { type: 'automated'; requestId: number; accepted: number; rejected: number; startFrame: number }
+  | { type: 'previewReady'; seconds: number };
 
 export interface ProcessorOptions {
   wasmBytes: ArrayBuffer;

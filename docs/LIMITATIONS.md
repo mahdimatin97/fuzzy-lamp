@@ -1,16 +1,27 @@
-# Technical limitations (current: Phase 4)
+# Technical limitations (current: Phase 5)
 
 Honest list of what the software does **not** do yet, or does with known constraints.
 
 ## Not implemented yet (by phase)
 
-* **Phase 5/6** — Smart DJ (AI) mode, Smart Switch, transitions, key detection, Camelot,
-  energy and phrase analysis. No AI controls are shown in the UI until they work.
+* **Phase 6** — key detection from audio (Camelot logic already works with tag keys), energy
+  analysis and phrase/section detection (intro, chorus, breakdown, drop). Until then the
+  planner uses 8-bar phrases of the beat grid, the memory cue / hot cue A as entry points, and
+  the ENERGY bar shows "Phase 6".
 * **Phase 7** — effects and stem separation.
 * **Phase 8** — persistent library, playlists, history. The track tray holds the files
   imported in the current session only.
 
 ## Known constraints
+
+* **Smart transitions assume a steady outgoing deck**: the start point is computed from the
+  current position and tempo. Moving the outgoing tempo, looping or jumping after a
+  transition was scheduled shifts the musical alignment (the incoming deck still beat-syncs
+  when it starts). Touching an automated control takes it over; ABORT cancels the rest.
+* **Preview** re-decodes both files and renders up to 75 s offline (a few seconds of work);
+  while a deck is playing it needs a headphone output (split or 3-4).
+* **AI recommendation** is rule-based (tempo gap, grid confidence, key relation, remaining
+  time, hot cue A). Energy and song structure join in Phase 6.
 
 * **Beat grids are constant-tempo.** Live drummers, tempo changes or old recordings with
   drifting tempo get a single average BPM (lower confidence); Sync then corrects drift

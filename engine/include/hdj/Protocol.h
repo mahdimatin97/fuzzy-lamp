@@ -6,7 +6,7 @@
 // drift from the C++ side. Format: X(Name, id) followed by an optional /* args */ comment.
 #pragma once
 
-#define HDJ_PROTOCOL_VERSION 4
+#define HDJ_PROTOCOL_VERSION 5
 
 // hdj_deck_command(engine, deck, cmd, a, b, c)
 #define HDJ_DECK_COMMANDS(X)                                                  \
@@ -58,7 +58,13 @@
     X(CrossfaderCurve, 12) /* value 0 smooth, 1 linear, 2 sharp (scratch) */  \
     X(Assign, 13)       /* channel, value 0 = side A, 1 = THRU, 2 = side B */ \
     X(HeadphoneLevel, 14) /* [auto] value 0..1 (0.8 = unity) */               \
-    X(CueMix, 15)       /* [auto] value 0 = cue only .. 1 = master only */
+    X(CueMix, 15)       /* [auto] value 0 = cue only .. 1 = master only */     \
+    X(DeckTempo, 16)    /* [auto] channel = deck, tempo ratio (transition tempo ramps) */ \
+    X(EchoSend, 17)     /* [auto] channel, 0..1 post-fader tempo echo send */   \
+    X(EchoFeedback, 18) /* [auto] channel, 0..0.95 */                         \
+    X(EchoBeats, 19)    /* [auto] channel, delay in beats (e.g. 0.75) */       \
+    X(PreviewStop, 20)  /* stop the preview clip */                           \
+    X(PreviewPlay, 21)  /* value 0 = headphones, 1 = master: play the preview clip from 0 */
 
 // hdj_deck_query(engine, deck, what, index)
 #define HDJ_DECK_QUERIES(X)                                                   \
@@ -113,7 +119,14 @@
     X(EngineFrame, 21)  /* frames rendered since start (automation clock) */  \
     X(PhonesPeakL, 22)  /* headphone bus peak since ResetMeters */            \
     X(PhonesPeakR, 23)                                                        \
-    X(Automated, 24)    /* channel -> bitmask (1 << command id) of params under automation (global params report on every channel) */
+    X(Automated, 24)    /* channel -> bitmask (1 << command id) of params under automation (global params report on every channel) */ \
+    X(EchoSend, 25)                                                           \
+    X(EchoFeedback, 26)                                                       \
+    X(EchoBeats, 27)                                                          \
+    X(PreviewPlaying, 28)                                                     \
+    X(PreviewPosition, 29) /* seconds */                                      \
+    X(PreviewLength, 30)   /* seconds */                                      \
+    X(EventsPending, 31)   /* scheduled deck events not yet executed */
 
 namespace hdj::protocol {
 #define HDJ_ENUM_ENTRY(name, id) name = id,

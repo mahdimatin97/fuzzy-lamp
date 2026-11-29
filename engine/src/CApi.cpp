@@ -58,40 +58,7 @@ void hdj_deck_load(void *engine, int deck, void *track) {
 }
 
 void hdj_deck_command(void *engine, int deck, int cmd, double a, double b, double c) {
-    if (!validDeck(deck)) return;
-    Engine &e = host(engine)->engine;
-    Deck &d = e.deck(deck);
-    switch (DeckCommand(cmd)) {
-        case DeckCommand::Play: d.play(); break;
-        case DeckCommand::Pause: d.pause(); break;
-        case DeckCommand::TogglePlay: d.togglePlay(); break;
-        case DeckCommand::CueDown: d.cueDown(); break;
-        case DeckCommand::CueUp: d.cueUp(); break;
-        case DeckCommand::Seek: d.seekSeconds(a); break;
-        case DeckCommand::HotCue: d.hotCue(int(a)); break;
-        case DeckCommand::SetHotCue: d.setHotCue(int(a), b); break;
-        case DeckCommand::ClearHotCue: d.clearHotCue(int(a)); break;
-        case DeckCommand::LoopIn: d.loopIn(); break;
-        case DeckCommand::LoopOut: d.loopOut(); break;
-        case DeckCommand::LoopExit: d.loopExit(); break;
-        case DeckCommand::Reloop: d.reloop(); break;
-        case DeckCommand::SetLoop: d.setLoop(a, b, c != 0.0); break;
-        case DeckCommand::ScaleLoop: d.scaleLoop(a); break;
-        case DeckCommand::SetTempo: d.setTempoRatio(a); break;
-        case DeckCommand::SetBend: d.setPitchBend(a); break;
-        case DeckCommand::SetKeyShift: d.setKeyShift(a); break;
-        case DeckCommand::SetKeyLock: d.setKeyLock(a != 0.0); break;
-        case DeckCommand::Unload: d.unload(); break;
-        case DeckCommand::ScratchBegin: d.scratchBegin(); break;
-        case DeckCommand::ScratchRate: d.scratchRate(a); break;
-        case DeckCommand::ScratchEnd: d.scratchEnd(); break;
-        case DeckCommand::SetStretchQuality: d.setStretchQuality(int(a)); break;
-        case DeckCommand::SetBeatGrid: d.setBeatGrid(a, b); break;
-        case DeckCommand::SetQuantize: d.setQuantize(a != 0.0); break;
-        case DeckCommand::SetSync: e.setSync(deck, a != 0.0); break;
-        case DeckCommand::LoopBeats: d.loopBeats(a); break;
-        case DeckCommand::BeatJump: d.beatJump(a); break;
-    }
+    host(engine)->engine.deckCommand(deck, cmd, a, b, c);
 }
 
 double hdj_deck_query(void *engine, int deck, int what, int index) {
@@ -161,6 +128,13 @@ double hdj_mixer_query(void *engine, int what, int channel) {
         case MixerQuery::PhonesPeakL: return m.phonesMeter().readLeft();
         case MixerQuery::PhonesPeakR: return m.phonesMeter().readRight();
         case MixerQuery::Automated: return double(e.automation().automatedMask(channel));
+        case MixerQuery::EchoSend: return ch ? m.channel(channel).echo().send() : 0.0;
+        case MixerQuery::EchoFeedback: return ch ? m.channel(channel).echo().feedback() : 0.0;
+        case MixerQuery::EchoBeats: return ch ? m.channel(channel).echoBeats() : 0.0;
+        case MixerQuery::PreviewPlaying: return e.previewPlaying();
+        case MixerQuery::PreviewPosition: return e.previewPosition();
+        case MixerQuery::PreviewLength: return e.previewLength();
+        case MixerQuery::EventsPending: return e.eventsPending();
     }
     return 0.0;
 }
@@ -179,6 +153,12 @@ void hdj_automation_cancel(void *engine, int param, int channel) {
 }
 
 double hdj_engine_frame(void *engine) { return double(host(engine)->engine.framesProcessed()); }
+
+int hdj_event_add(void *engine, double frame, int deck, int cmd, double a, double b, double c) {
+    return host(engine)->engine.scheduleDeckCommand(frame, deck, cmd, a, b, c) ? 1 : 0;
+}
+void hdj_events_cancel(void *engine) { host(engine)->engine.cancelEvents(); }
+float *hdj_preview_alloc(void *engine, int frames) { return host(engine)->engine.allocatePreview(frames); }
 
 void *hdj_alloc(int bytes) { return std::malloc(size_t(bytes)); }
 void hdj_free(void *p) { std::free(p); }

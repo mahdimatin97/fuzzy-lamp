@@ -11,6 +11,7 @@
 #pragma once
 
 #include "Config.h"
+#include "Echo.h"
 #include "Filters.h"
 #include "Smoothing.h"
 
@@ -68,6 +69,9 @@ public:
     void setFilter(float x) { filter_.setPosition(x); }
     void setCue(bool on) { cue_ = on; }
     void setAssign(Assign a) { assign_ = a; }
+    TempoEcho &echo() { return echo_; }
+    void setEchoBeats(float beats) { echoBeats_ = beats; }
+    float echoBeats() const { return echoBeats_; }
     float fader() const { return faderPos_; }
     bool muted() const { return muted_; }
     float trim() const { return trimDb_; }
@@ -92,6 +96,8 @@ private:
     IsolatorEq eq_;
     DjFilter filter_;
     PeakMeter meter_;
+    TempoEcho echo_;
+    float echoBeats_ = 0.75f;
 };
 
 class Mixer {
@@ -111,6 +117,13 @@ public:
     // Crossfader gain for a channel assigned to `side` at the current crossfader position.
     float crossfaderGain(Assign side) const;
 
+    // Preview clip for this block (pre-rendered transition preview): added to the headphone
+    // bus (toMaster = false) or the master bus. Pointers valid for the next process() only.
+    void setPreviewBlock(const float *l, const float *r, bool toMaster) {
+        previewL_ = l;
+        previewR_ = r;
+        previewToMaster_ = toMaster;
+    }
     // Mixes the per-deck stereo blocks (modified in place) into master and headphone outputs.
     void process(float *const *deckL, float *const *deckR, float *outL, float *outR, float *phonesL,
                  float *phonesR, int n);
@@ -130,6 +143,8 @@ private:
     PeakMeter masterMeter_, phonesMeter_;
     bool clipped_ = false;
     float cueL_[kMaxBlock], cueR_[kMaxBlock];
+    const float *previewL_ = nullptr, *previewR_ = nullptr;
+    bool previewToMaster_ = false;
 };
 
 }  // namespace hdj

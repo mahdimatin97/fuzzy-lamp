@@ -39,6 +39,12 @@ int hdj_automation_add(void *engine, int param, int channel, double startFrame, 
 void hdj_automation_cancel(void *engine, int param, int channel);
 double hdj_engine_frame(void *engine);
 
+// Scheduled deck command (protocol DeckCommand) at an engine frame; sample-accurate.
+int hdj_event_add(void *engine, double frame, int deck, int cmd, double a, double b, double c);
+void hdj_events_cancel(void *engine);
+// Preview clip storage: returns planar float storage [L x frames][R x frames] to fill.
+float *hdj_preview_alloc(void *engine, int frames);
+
 // Generic scratch allocation for hosts (e.g. passing arrays).
 void *hdj_alloc(int bytes);
 void hdj_free(void *p);

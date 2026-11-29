@@ -1,12 +1,14 @@
 #include "hdj/Engine.h"
 #include "hdj/Protocol.h"
 
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
 namespace hdj {
 
+using protocol::DeckCommand;
 using protocol::MixerCommand;
 
 namespace {
@@ -29,7 +31,11 @@ bool Engine::isAutomatable(int id) {
         case MixerCommand::EqHigh:
         case MixerCommand::Filter:
         case MixerCommand::HeadphoneLevel:
-        case MixerCommand::CueMix: return true;
+        case MixerCommand::CueMix:
+        case MixerCommand::DeckTempo:
+        case MixerCommand::EchoSend:
+        case MixerCommand::EchoFeedback:
+        case MixerCommand::EchoBeats: return true;
         default: return false;
     }
 }
@@ -41,7 +47,9 @@ bool Engine::isGlobal(int id) {
         case MixerCommand::CrossfaderCurve:
         case MixerCommand::HeadphoneLevel:
         case MixerCommand::CueMix:
-        case MixerCommand::ResetMeters: return true;
+        case MixerCommand::ResetMeters:
+        case MixerCommand::PreviewStop:
+        case MixerCommand::PreviewPlay: return true;
         default: return false;
     }
 }
@@ -67,6 +75,12 @@ void Engine::setMixerParam(int id, int channel, float value, bool manual) {
         case MixerCommand::Assign: if (ch) m.channel(channel).setAssign(Assign(std::clamp(int(value), 0, 2))); break;
         case MixerCommand::HeadphoneLevel: m.setHeadphoneLevel(value); break;
         case MixerCommand::CueMix: m.setCueMix(value); break;
+        case MixerCommand::DeckTempo: if (ch) decks_[channel].setTempoRatio(value); break;
+        case MixerCommand::EchoSend: if (ch) m.channel(channel).echo().setSend(value); break;
+        case MixerCommand::EchoFeedback: if (ch) m.channel(channel).echo().setFeedback(value); break;
+        case MixerCommand::EchoBeats: if (ch) m.channel(channel).setEchoBeats(std::clamp(value, 0.0625f, 8.0f)); break;
+        case MixerCommand::PreviewStop: stopPreview(); break;
+        case MixerCommand::PreviewPlay: playPreview(value != 0.0f); break;
         case MixerCommand::ResetMeters:
             for (int i = 0; i < kNumDecks; ++i) m.channel(i).meter().reset();
             m.masterMeter().reset();
@@ -74,6 +88,113 @@ void Engine::setMixerParam(int id, int channel, float value, bool manual) {
             m.limiter().resetStats();
             m.resetClip();
             break;
+    }
+}
+
+// ------------------------------------------------------------------ deck commands & events
+
+void Engine::deckCommand(int deck, int cmd, double a, double b, double c) {
+    if (deck < 0 || deck >= kNumDecks) return;
+    Engine &e = *this;
+    Deck &d = decks_[deck];
+    switch (DeckCommand(cmd)) {
+        case DeckCommand::Play: d.play(); break;
+        case DeckCommand::Pause: d.pause(); break;
+        case DeckCommand::TogglePlay: d.togglePlay(); break;
+        case DeckCommand::CueDown: d.cueDown(); break;
+        case DeckCommand::CueUp: d.cueUp(); break;
+        case DeckCommand::Seek: d.seekSeconds(a); break;
+        case DeckCommand::HotCue: d.hotCue(int(a)); break;
+        case DeckCommand::SetHotCue: d.setHotCue(int(a), b); break;
+        case DeckCommand::ClearHotCue: d.clearHotCue(int(a)); break;
+        case DeckCommand::LoopIn: d.loopIn(); break;
+        case DeckCommand::LoopOut: d.loopOut(); break;
+        case DeckCommand::LoopExit: d.loopExit(); break;
+        case DeckCommand::Reloop: d.reloop(); break;
+        case DeckCommand::SetLoop: d.setLoop(a, b, c != 0.0); break;
+        case DeckCommand::ScaleLoop: d.scaleLoop(a); break;
+        case DeckCommand::SetTempo: d.setTempoRatio(a); break;
+        case DeckCommand::SetBend: d.setPitchBend(a); break;
+        case DeckCommand::SetKeyShift: d.setKeyShift(a); break;
+        case DeckCommand::SetKeyLock: d.setKeyLock(a != 0.0); break;
+        case DeckCommand::Unload: d.unload(); break;
+        case DeckCommand::ScratchBegin: d.scratchBegin(); break;
+        case DeckCommand::ScratchRate: d.scratchRate(a); break;
+        case DeckCommand::ScratchEnd: d.scratchEnd(); break;
+        case DeckCommand::SetStretchQuality: d.setStretchQuality(int(a)); break;
+        case DeckCommand::SetBeatGrid: d.setBeatGrid(a, b); break;
+        case DeckCommand::SetQuantize: d.setQuantize(a != 0.0); break;
+        case DeckCommand::SetSync: e.setSync(deck, a != 0.0); break;
+        case DeckCommand::LoopBeats: d.loopBeats(a); break;
+        case DeckCommand::BeatJump: d.beatJump(a); break;
+    }
+}
+
+bool Engine::scheduleDeckCommand(double frame, int deck, int cmd, double a, double b, double c) {
+    if (deck < 0 || deck >= kNumDecks) return false;
+    for (auto &ev : events_) {
+        if (ev.used) continue;
+        ev = Event{true, frame, deck, cmd, a, b, c, ++eventSeq_};
+        return true;
+    }
+    return false;
+}
+
+void Engine::cancelEvents() {
+    for (auto &ev : events_) ev.used = false;
+}
+
+int Engine::eventsPending() const {
+    int n = 0;
+    for (const auto &ev : events_) n += ev.used ? 1 : 0;
+    return n;
+}
+
+double Engine::nextEventFrame() const {
+    double f = 1.0e300;  // "no event" (no infinity: the WASM build uses -ffast-math)
+    for (const auto &ev : events_)
+        if (ev.used) f = std::min(f, ev.frame);
+    return f;
+}
+
+void Engine::runDueEvents() {
+    const double now = double(framesProcessed_);
+    // execute due events in scheduling order (stable for events on the same frame)
+    for (;;) {
+        Event *next = nullptr;
+        for (auto &ev : events_)
+            if (ev.used && ev.frame <= now && (!next || ev.seq < next->seq)) next = &ev;
+        if (!next) break;
+        next->used = false;
+        deckCommand(next->deck, next->cmd, next->a, next->b, next->c);
+    }
+}
+
+// ------------------------------------------------------------------ preview clip
+
+float *Engine::allocatePreview(int frames) {
+    previewPlaying_ = false;
+    previewFrames_ = std::max(0, frames);
+    preview_.assign(size_t(previewFrames_) * 2, 0.0f);  // one-off allocation
+    previewPos_ = 0;
+    return preview_.data();
+}
+
+void Engine::playPreview(bool toMaster) {
+    if (previewFrames_ <= 0) return;
+    previewPos_ = 0;
+    previewToMaster_ = toMaster;
+    previewPlaying_ = true;
+}
+
+// ------------------------------------------------------------------ echo timing
+
+void Engine::updateEchoTimes() {
+    for (int d = 0; d < kNumDecks; ++d) {
+        auto &strip = mixer_.channel(d);
+        const Deck &dk = decks_[d];
+        const double bpm = dk.hasBeatGrid() ? dk.gridBpm() * std::max(dk.effectiveRate(), 0.25) : 120.0;
+        strip.echo().setDelaySeconds(strip.echoBeats() * 60.0 / bpm);
     }
 }
 
@@ -163,6 +284,23 @@ void Engine::process(float *const *out, int numChannels, int frames) {
     int offset = 0;
     while (offset < frames) {
         int n = std::min(kMaxBlock, frames - offset);
+        runDueEvents();
+        {
+            // split the block so the next scheduled event lands exactly on its frame
+            const double next = nextEventFrame();
+            if (next < double(framesProcessed_) + n) n = std::max(1, int(next - double(framesProcessed_)));
+        }
+        updateEchoTimes();
+        if (previewPlaying_) {
+            const int left = previewFrames_ - previewPos_;
+            if (left <= 0) {
+                previewPlaying_ = false;
+            } else {
+                n = std::min(n, left);
+                mixer_.setPreviewBlock(preview_.data() + previewPos_, preview_.data() + previewFrames_ + previewPos_, previewToMaster_);
+                previewPos_ += n;
+            }
+        }
         if (sync_[0] || sync_[1]) {
             n = std::min(n, 128);
             updateSync(n);

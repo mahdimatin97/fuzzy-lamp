@@ -18,6 +18,7 @@ add_library(hdj_core STATIC
   src/Mixer.cpp
   src/Filters.cpp
   src/Automation.cpp
+  src/Echo.cpp
   src/Engine.cpp
   src/CApi.cpp)
 target_include_directories(hdj_core PUBLIC include third_party)

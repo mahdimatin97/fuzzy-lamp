@@ -3,6 +3,7 @@
 // output directory passed as argv[1] so it can be listened to.
 
 #include "TestUtil.h"
+#include "hdj/Protocol.h"
 
 #include <array>
 #include <cstring>
@@ -786,6 +787,76 @@ void testQuantizeAndBeatLoops() {
           "quantized loop in/out land on beats (%.4f-%.4f)", d.loopStartSeconds(), d.loopEndSeconds());
 }
 
+// ============================================================================ Phase 5: transition engine support
+
+void testScheduledEvents() {
+    Engine e(SR);
+    e.deck(0).load(clickTrack(120, 0.0, 1000));
+    e.mixer().setCrossfader(-1);
+    const double at = 30000;  // play exactly at engine frame 30000
+    CHECK(e.scheduleDeckCommand(at, 0, int(protocol::DeckCommand::Play), 0, 0, 0), "event scheduled");
+    CHECK(e.eventsPending() == 1, "one pending event");
+    Stereo o = render(e, 1.0);
+    size_t first = 0;
+    while (first < o.size() && std::fabs(o.l[first]) < 1e-9f) ++first;
+    const size_t expected = size_t(at) + size_t(e.mixer().limiter().latencyFrames());
+    // the click starts with sin(0) = 0, so the first audible sample is 1 frame after the start
+    CHECK(first >= expected && first <= expected + 1, "deck starts on the scheduled frame (first sample %zu, want %zu)", first, expected);
+    CHECK(e.eventsPending() == 0, "event consumed");
+    e.scheduleDeckCommand(1e9, 0, int(protocol::DeckCommand::Pause), 0, 0, 0);
+    e.cancelEvents();
+    CHECK(e.eventsPending() == 0, "events cancelled");
+}
+
+void testEchoOut() {
+    Engine e(SR);
+    e.deck(0).load(clickTrack(120, 0.0, 1000, 20));
+    e.deck(0).setBeatGrid(120, 0.0);
+    e.mixer().setCrossfader(-1);
+    e.setMixerParam(19, 0, 0.5f, true);   // echo 1/2 beat = 0.25 s
+    e.setMixerParam(18, 0, 0.5f, true);   // feedback
+    e.deck(0).seekSeconds(1.0);
+    e.deck(0).play();
+    render(e, 0.2);
+    e.setMixerParam(17, 0, 1.0f, true);   // send on
+    render(e, 1.0);
+    e.setMixerParam(1, 0, 0.0f, true);    // fader cut: dry gone, the tail keeps ringing
+    e.setMixerParam(17, 0, 0.0f, true);
+    Stereo tail = render(e, 2.0);
+    save("p5_echo_tail", tail);
+    const double early = rms(tail.l, size_t(0.05 * SR), size_t(0.6 * SR));
+    const double late = rms(tail.l, size_t(1.5 * SR), size_t(2.0 * SR));
+    CHECK(early > 0.01, "echo tail continues after the fader closes (rms %.4f)", early);
+    CHECK(late < early * 0.3, "tail decays (%.4f -> %.4f)", early, late);
+    // repeats are a half beat apart at 120 BPM
+    const auto rep = onsets(tail.l, 0.02);
+    bool spacing = rep.size() >= 2;
+    for (size_t i = 1; i < rep.size() && i < 4; ++i) spacing = spacing && std::fabs((rep[i] - rep[i - 1]) - 0.25) < 0.01;
+    CHECK(spacing, "echo repeats every 1/2 beat (%zu repeats found)", rep.size());
+}
+
+void testPreviewClip() {
+    Engine e(SR);
+    float *buf = e.allocatePreview(int(SR));
+    for (int i = 0; i < int(SR); ++i) buf[i] = buf[int(SR) + i] = 0.3f * float(std::sin(2 * M_PI * 500 * i / SR));
+    e.setMixerParam(15, 0, 0.0f, true);  // phones: cue bus
+    e.playPreview(false);
+    Render4 r = render4(e, 1.5);
+    CHECK(peak(r.phones, 0, size_t(SR)) > 0.2 && peak(r.master) < 1e-6, "preview plays in the headphones only");
+    CHECK(!e.previewPlaying() && peak(r.phones, size_t(1.1 * SR)) < 1e-6, "preview stops at its end");
+}
+
+void testTempoAutomation() {
+    Engine e(SR);
+    e.deck(1).load(sineTrack(SR, 20, 440));
+    e.deck(1).play();
+    e.automation().add(16, 1, 0, SR * 2, 1.0f, 1.06f, AutomationCurve::Linear);
+    render(e, 1.0);
+    CHECK(std::fabs(e.deck(1).tempoRatio() - 1.03) < 0.002, "tempo ramp mid-way (%.4f)", e.deck(1).tempoRatio());
+    render(e, 1.5);
+    CHECK(std::fabs(e.deck(1).tempoRatio() - 1.06) < 1e-6, "tempo ramp done (%.4f)", e.deck(1).tempoRatio());
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -823,6 +894,10 @@ int main(int argc, char **argv) {
         {"TEST 4: SYNC tempo + beat phase", testSyncTempoAndPhase},
         {"P4: sync on play, double-time", testSyncOnPlayAndOctave},
         {"P4: quantize, beat loops, beat jump", testQuantizeAndBeatLoops},
+        {"P5: sample-accurate scheduled deck events", testScheduledEvents},
+        {"P5: tempo echo with tail (echo out)", testEchoOut},
+        {"P5: preview clip in headphones", testPreviewClip},
+        {"P5: tempo automation", testTempoAutomation},
     };
     for (auto &t : tests) {
         const int before = failures();

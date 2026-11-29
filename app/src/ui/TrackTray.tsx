@@ -33,7 +33,6 @@ export function TrackTray() {
       }}
     >
       <div className="tray-head">
-        <div className="tray-title">TRACKS</div>
         <input className="tray-search" placeholder="Search…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tracks" />
         <button type="button" className="btn-small" onClick={() => input.current?.click()}>
           IMPORT FILES

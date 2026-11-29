@@ -26,6 +26,9 @@ interface HdjExports {
   hdj_automation_add(engine: number, param: number, channel: number, start: number, end: number, v0: number, v1: number, curve: number): number;
   hdj_automation_cancel(engine: number, param: number, channel: number): void;
   hdj_engine_frame(engine: number): number;
+  hdj_event_add(engine: number, frame: number, deck: number, cmd: number, a: number, b: number, c: number): number;
+  hdj_events_cancel(engine: number): void;
+  hdj_preview_alloc(engine: number, frames: number): number;
 }
 
 // The engine is built against WASI libc; it never does I/O, but libc references a few
@@ -130,6 +133,21 @@ export class WasmEngine {
     this.x.hdj_automation_cancel(this.handle, param, channel);
   }
 
+  /** Deck command executed exactly at an engine frame. */
+  scheduleEvent(frame: number, deck: number, cmd: number, a = 0, b = 0, c = 0): boolean {
+    return this.x.hdj_event_add(this.handle, frame, deck, cmd, a, b, c) === 1;
+  }
+  cancelEvents(): void {
+    this.x.hdj_events_cancel(this.handle);
+  }
+  /** Allocates the preview clip and returns its planar channel views (valid until memory grows). */
+  previewAlloc(frames: number): number {
+    return this.x.hdj_preview_alloc(this.handle, frames);
+  }
+  previewChannel(ptr: number, frames: number, channel: number): Float32Array {
+    return new Float32Array(this.x.memory.buffer, ptr + channel * frames * 4, frames);
+  }
+
   // ---- track upload (see TrackUpload)
   createTrack(frames: number, sampleRate: number): number {
     return this.x.hdj_track_create(frames, sampleRate);
@@ -214,6 +232,11 @@ export class WasmEngine {
       cueMix: q(MixerQuery.CueMix),
       phonesPeak: [q(MixerQuery.PhonesPeakL), q(MixerQuery.PhonesPeakR)],
       automated,
+      echoSend: automated.map((_, d) => q(MixerQuery.EchoSend, d)),
+      previewPlaying: q(MixerQuery.PreviewPlaying) !== 0,
+      previewPosition: q(MixerQuery.PreviewPosition),
+      previewLength: q(MixerQuery.PreviewLength),
+      eventsPending: q(MixerQuery.EventsPending),
     };
     this.mixerCommand(MixerCommand.ResetMeters);
     return t;

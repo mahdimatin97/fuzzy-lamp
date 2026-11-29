@@ -240,6 +240,47 @@ try {
   check(sc.decks.every((d) => d.stretchQuality === 1) && sc.decks[1].voice === 'stretch', 'key-lock quality switched to Eco while deck B stretches');
   await page.getByRole('button', { name: 'Close' }).click();
 
+  // ---- Phase 5: AI Smart DJ
+  await page.evaluate(() => { window.hdj.loopExit(0); window.hdj.pause(1); window.hdj.setSync(1, false); });
+  await page.getByRole('slider', { name: 'Crossfader' }).focus();
+  for (let i = 0; i < 100; i++) await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(500);
+  // TEST 8: switch Manual -> AI -> Manual -> AI without interrupting playback
+  const p0 = (await tel()).decks[0].position;
+  await page.getByRole('radio', { name: 'AI SMART DJ' }).click();
+  await page.waitForTimeout(300);
+  await page.getByRole('radio', { name: 'MANUAL' }).click();
+  await page.getByRole('radio', { name: 'AI SMART DJ' }).click();
+  await page.waitForTimeout(700);
+  t = await tel();
+  check(t.decks[0].playing && t.decks[0].position > p0 + 0.8, `TEST 8: mode switches keep deck A playing (${p0.toFixed(2)} -> ${t.decks[0].position.toFixed(2)} s)`);
+  check(await page.locator('.smart').isVisible(), 'AI Smart DJ panel shown');
+  const suggested = await page.locator('.sd-summary li').first().textContent();
+  check(/starting in/.test(suggested ?? ''), `suggestion: ${suggested}`);
+
+  // preview in the headphones (split routing from the Phase 2 section)
+  await page.getByRole('button', { name: /PREVIEW/ }).click();
+  await page.waitForFunction(() => window.hdj.store.get().telemetry.mixer.previewPlaying, null, { timeout: 30000 });
+  t = await tel();
+  check(t.mixer.previewPlaying && t.mixer.previewLength > 5, `preview rendered by the engine and playing in the headphones (${t.mixer.previewLength.toFixed(1)} s)`);
+  await page.getByRole('button', { name: /STOP PREVIEW/ }).click();
+
+  // TEST 7: full automatic Smart Switch, Bass Swap, 4 bars, next bar
+  await page.getByRole('combobox', { name: 'Transition style' }).selectOption('bassswap');
+  await page.getByRole('combobox', { name: 'Transition length' }).selectOption('4');
+  await page.getByRole('combobox', { name: 'Start point' }).selectOption('nextBar');
+  await page.getByRole('radio', { name: 'FULL AUTO' }).click();
+  await page.getByRole('button', { name: 'SMART SWITCH' }).click();
+  await page.waitForFunction(() => window.hdj.store.get().telemetry.decks[1].playing, null, { timeout: 15000 });
+  await page.waitForTimeout(2500);
+  t = await tel();
+  check(t.decks[1].synced && Math.abs(t.decks[1].phaseError) < 0.03, `incoming synced during the transition (phase error ${(t.decks[1].phaseError * 100).toFixed(1)} %)`);
+  await page.screenshot({ path: join(out, '4-smart-running.png') });
+  await page.waitForFunction(() => document.querySelector('.sd-msg')?.textContent?.includes('complete'), null, { timeout: 30000 });
+  t = await tel();
+  check(!t.decks[0].playing && t.decks[1].playing && t.mixer.crossfader > 0.99, 'TEST 7: Smart Switch finished — B on air, A stopped, crossfader on B');
+  check(t.mixer.eq[0][0] === 0 && t.mixer.eq[1][0] === 0, 'EQs reset after the bass swap');
+
   // emergency cut on B
   await page.locator('.btn-cut').nth(1).click();
   await page.waitForTimeout(300);

@@ -122,6 +122,21 @@ A phase-vocoder stretcher has ~120 ms of internal latency. The deck hides it:
   phase (crossfaded), then a proportional rate correction (≤ 2 %, τ = 0.75 s) holds the lock.
   Phase is measured from the latency-compensated heard positions.
 
+### Smart transitions
+
+```
+snapshot (telemetry frame + deck states) ─► recommend() ─► plan()
+   plan = prepare commands  (sync incoming, cue to a bar-aligned entry, kills, assign)
+        + events            (play incoming / pause outgoing / sync off at exact engine frames)
+        + lanes             (crossfader, EQ, filter, echo, tempo automation on the engine clock)
+executePlan(target, plan)   target = live EngineClient | offline preview engine | tests
+```
+
+The live engine, the offline preview (a second WASM engine in a Worker that renders the same
+plan) and the acceptance tests all execute plans through the same `executePlan`, so the
+preview is exactly what will happen. Manual moves take over individual parameters; ABORT
+cancels all pending lanes and events and leaves the mix where it is.
+
 ### Track loading
 
 File → `decodeAudioData` (or the built-in AIFF parser) at the engine sample rate → PCM is
@@ -181,8 +196,8 @@ There is exactly **one** engine, **one** mixer and **one** command protocol.
 | 2 | Mixer: trim/gain, 3-band isolator EQ (LR4, 250 Hz / 2.5 kHz) with kills, one-knob LPF/HPF filter, crossfader curves (smooth/linear/sharp) + A/THRU/B assign, headphone cue bus (PFL, cue/master blend, level, split-cue or outputs 3-4), sample-accurate automation scheduler with manual takeover | **Done** |
 | 3 | Tempo/pitch refinement: jog VINYL (scratch: signed-rate direct voice, forwards/backwards, hold-to-stop) and NUDGE modes, key-lock quality High/Eco with click-free switch, tap tempo, target-BPM entry, adjustable 60–200 BPM limits, progressive pitch-bend buttons, ±8/16/50 % ranges | **Done** |
 | 4 | BPM detection + beat grid + downbeat (analysis worker, cached per session), grid editing (shift, ½×/2×, downbeat), quantize, auto beat loops ½–16, beat jump ±4/16, SYNC (tempo + continuous phase lock, double/half time), bar.beat counter, master BPM | **Done** |
-| 5 (next) | Smart Transition engine: planner, 10 transition styles, beat-aligned durations, preview (pre-listen in the cue bus), Smart Switch, Manual Switch, automation levels | |
-| 6 | Key detection + Camelot compatibility, phrase/section detection, energy analysis, recommendation scoring, confidence | |
+| 5 | Smart Transition engine: planner (`app/src/ai/planner.ts`) with 10 styles, 4/8/16/32 bars or custom seconds, start on next bar / 8-bar phrase / outro, bar-aligned entry (cue, hot cue A for drops, bar 1), tempo sync (×2/½), Camelot key logic (tag keys), rule-based recommendation + confidence; engine support: sample-accurate scheduled deck events, tempo automation, tempo-synced echo; offline preview rendered by a second engine instance and played in the headphones; Smart Switch (Assisted / Semi / Full), GO, Manual Switch, Abort; Manual/AI mode switch | **Done** |
+| 6 (next) | Key detection + Camelot compatibility, phrase/section detection, energy analysis, recommendation scoring, confidence | |
 | 7 | Effects (echo, reverb, delay, flanger, phaser, beat repeat, roll, noise, filter, distortion, transient shaper) in the C++ core; offline stem separation (Demucs) + 4-stem playback | |
 | 8 | Library: IndexedDB persistence of analysis, playlists, history, search, settings | |
 | 9 | Full acceptance testing with real music; native JUCE host (9b) / Electron packaging | |

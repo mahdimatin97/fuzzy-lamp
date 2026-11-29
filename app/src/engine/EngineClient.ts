@@ -4,6 +4,9 @@
 
 import workletUrl from './worklet/engine-processor.ts?worker&url';
 import AnalysisWorker from '../analysis/analysis.worker.ts?worker';
+import PreviewWorker from '../ai/preview.worker.ts?worker';
+import type { PreviewDeck, PreviewRequest } from '../ai/preview.worker.ts';
+import { executePlan, plan as planTransition, type DeckSnapshot, type PlanRequest, type PlanTarget, type TransitionPlan } from '../ai/planner.ts';
 import { DeckCommand, MixerCommand } from './protocol.generated.ts';
 import type { FromEngine, ToEngine } from './messages.ts';
 import { NUM_DECKS, emptyDeck, type AutomationLane, type EngineTelemetry, type HeadphoneRouting } from './types.ts';
@@ -74,6 +77,11 @@ const emptyTelemetry = (): EngineTelemetry => ({
     cueMix: 0,
     phonesPeak: [0, 0],
     automated: new Array(NUM_DECKS).fill(0),
+    echoSend: new Array(NUM_DECKS).fill(0),
+    previewPlaying: false,
+    previewPosition: 0,
+    previewLength: 0,
+    eventsPending: 0,
   },
   dsp: { load: 0, peakLoad: 0, overloads: 0 },
 });
@@ -121,6 +129,8 @@ export class EngineClient {
   private loadResolvers = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
   private nextLoadId = 1;
   private nextAutomationId = 1;
+  private previewReadyResolve: (() => void) | null = null;
+  private previewId = 0;
   private automationWaiters = new Map<number, (r: { accepted: number; rejected: number; startFrame: number }) => void>();
 
   // ------------------------------------------------------------------ lifecycle
@@ -307,6 +317,10 @@ export class EngineClient {
       case 'automated':
         this.automationWaiters.get(msg.requestId)?.(msg);
         this.automationWaiters.delete(msg.requestId);
+        break;
+      case 'previewReady':
+        this.previewReadyResolve?.();
+        this.previewReadyResolve = null;
         break;
       case 'loaded':
         this.loadResolvers.get(msg.loadId)?.resolve();
@@ -524,6 +538,130 @@ export class EngineClient {
   /** param < 0 cancels all automation; 0 = all params of a channel. */
   cancelAutomation(param = -1, channel = 0): void {
     this.send({ type: 'cancelAutomation', param, channel });
+  }
+
+  // ------------------------------------------------------------------ smart transitions
+
+  /** Deck state for the transition planner (telemetry + analysis). */
+  snapshot(deck: number): DeckSnapshot {
+    const st = this.store.get();
+    const t = st.telemetry.decks[deck];
+    const info = st.decks[deck];
+    return {
+      deck,
+      loaded: t.loaded,
+      playing: t.playing,
+      position: t.position,
+      duration: t.duration,
+      gridBpm: t.gridBpm,
+      firstBeat: t.firstBeat,
+      tempo: t.tempo,
+      cue: t.cue,
+      hotCues: t.hotCues,
+      loopActive: t.loopActive,
+      confidence: info.grid?.confidence ?? (t.gridBpm > 0 ? 0.6 : 0),
+      key: info.meta?.tagKey ?? null,
+      keyShift: t.keyShift,
+    };
+  }
+
+  /** Engine frame + sample rate of the latest telemetry (plans use absolute engine frames). */
+  clock(): { frame: number; sampleRate: number } {
+    const st = this.store.get();
+    // the snapshot is up to one telemetry period old; positions in it match this frame exactly
+    return { frame: st.telemetry.frame, sampleRate: st.telemetry.sampleRate || st.sampleRate };
+  }
+
+  private readonly target: PlanTarget = {
+    deckCommand: (d, cmd, a, b, c) => this.deck(d, cmd, a, b, c),
+    mixerCommand: (cmd, ch, v) => this.mixer(cmd, ch, v),
+    automate: (lanes) => {
+      if (lanes.length) this.send({ type: 'automate', lanes: lanes.map((l) => ({ ...l })), relative: false });
+    },
+    schedule: (events) => {
+      if (events.length) this.send({ type: 'schedule', events: events.map(({ frame, deck, cmd, a, b, c }) => ({ frame, deck, cmd, a, b, c })) });
+    },
+  };
+
+  /** Runs a transition plan in the engine (all timing is sample-accurate in the audio thread). */
+  executeTransition(plan: TransitionPlan): void {
+    executePlan(this.target, plan);
+    this.log('info', `smart transition: ${plan.summary[0]}`);
+  }
+
+  /** Stops all scheduled transition automation and events; the mix stays where it is. */
+  abortTransition(): void {
+    this.cancelAutomation(-1, 0);
+    this.send({ type: 'cancelEvents' });
+  }
+
+  /**
+   * Renders the planned transition offline with a second engine instance and plays it in the
+   * headphones (or on the master when `toMaster`). Resolves when playback starts.
+   */
+  async previewTransition(req: Omit<PlanRequest, 'frame' | 'sampleRate' | 'out' | 'in'>, outDeck: number, inDeck: number, toMaster: boolean): Promise<{ seconds: number; summary: string[] }> {
+    const st = this.store.get();
+    const ctx = this.ctx;
+    if (!ctx || !this.wasmBytes) throw new Error('engine not running');
+    const fOut = st.decks[outDeck].file, fIn = st.decks[inDeck].file;
+    if (!fOut || !fIn) throw new Error('both decks need a track');
+    const sr = ctx.sampleRate;
+    const outSnap = this.snapshot(outDeck), inSnap = this.snapshot(inDeck);
+    const barOut = outSnap.gridBpm > 0 ? (4 * 60) / (outSnap.gridBpm * outSnap.tempo) : 2;
+    // Preview the transition as it would happen from the next phrase: start 2 bars before it.
+    const live = planTransition({ ...req, frame: 0, sampleRate: sr, out: outSnap, in: inSnap });
+    const preRoll = 2 * barOut;
+    const outStart = outSnap.position + (live.startIn - preRoll) * outSnap.tempo;
+    const maxSeconds = 75;
+    const decode = async (file: File) => decodeAudioFile(ctx, await file.arrayBuffer());
+    const [aOut, aIn] = await Promise.all([decode(fOut), decode(fIn)]);
+    const slice = (a: { left: Float32Array; right: Float32Array }, from: number, seconds: number) => {
+      const s0 = Math.max(0, Math.floor(from * sr));
+      const s1 = Math.min(a.left.length, Math.ceil((from + seconds) * sr));
+      return { left: a.left.slice(s0, s1), right: a.right.slice(s0, s1), offset: s0 / sr };
+    };
+    const span = maxSeconds * 2.1 + 2;
+    const so = slice(aOut, outStart - 1, span);
+    const si = slice(aIn, Math.max(0, live.inEntry - 1), span);
+    const t = st.telemetry.decks;
+    const mk = (deck: number, s: ReturnType<typeof slice>, snap: DeckSnapshot): PreviewDeck => ({
+      deck,
+      left: s.left,
+      right: s.right,
+      offset: s.offset,
+      snapshot: { ...snap, position: deck === outDeck ? outStart : snap.position, playing: deck === outDeck },
+      stretchQuality: t[deck].stretchQuality,
+      keyLock: t[deck].keyLock,
+    });
+    const request: PreviewRequest = {
+      id: ++this.previewId,
+      wasmBytes: this.wasmBytes.slice(0),
+      sampleRate: sr,
+      out: mk(outDeck, so, outSnap),
+      in: mk(inDeck, si, inSnap),
+      mixer: { trim: st.telemetry.mixer.trim, masterLevel: 0.8 },
+      request: { ...req, crossfader: outDeck === 0 ? -1 : 1 },
+      preRoll,
+      postRoll: 2 * barOut,
+      maxSeconds,
+    };
+    const worker = new PreviewWorker();
+    const result = await new Promise<{ left: Float32Array; right: Float32Array; summary: string[]; error?: string }>((resolve) => {
+      worker.onmessage = (e) => resolve(e.data);
+      worker.postMessage(request, [request.wasmBytes, so.left.buffer, so.right.buffer, si.left.buffer, si.right.buffer]);
+    });
+    worker.terminate();
+    if (result.error) throw new Error(result.error);
+    const ready = new Promise<void>((resolve) => (this.previewReadyResolve = resolve));
+    this.send({ type: 'previewLoad', left: result.left, right: result.right, play: true, toMaster }, [result.left.buffer, result.right.buffer]);
+    await ready;
+    const seconds = result.left.length / sr;
+    this.log('info', `preview ready (${seconds.toFixed(1)} s) → ${toMaster ? 'master' : 'headphones'}`);
+    return { seconds, summary: result.summary };
+  }
+
+  stopPreview(): void {
+    this.mixer(MixerCommand.PreviewStop, 0, 0);
   }
 
   /** Position extrapolated to "now" from the last telemetry, for smooth 60 fps visuals. */

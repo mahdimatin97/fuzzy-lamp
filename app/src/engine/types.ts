@@ -50,6 +50,11 @@ export interface MixerTelemetry {
   cueMix: number;
   phonesPeak: [number, number];
   automated: number[]; // per channel bitmask (1 << MixerCommand id)
+  echoSend: number[];
+  previewPlaying: boolean;
+  previewPosition: number;
+  previewLength: number;
+  eventsPending: number;
 }
 
 export type HeadphoneRouting = 'off' | 'split' | 'multichannel';

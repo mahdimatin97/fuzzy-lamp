@@ -11,7 +11,7 @@ import type { FromEngine, ProcessorOptions, ToEngine } from '../messages.ts';
 import type { HeadphoneRouting } from '../types.ts';
 import { TrackUpload, WasmEngine } from '../WasmEngine.ts';
 import { NUM_DECKS } from '../types.ts';
-import { PROTOCOL_VERSION } from '../protocol.generated.ts';
+import { MixerCommand, PROTOCOL_VERSION } from '../protocol.generated.ts';
 
 const UPLOAD_FRAMES_PER_QUANTUM = 96_000; // ~0.75 MB of copying per 2.7 ms quantum
 
@@ -31,6 +31,7 @@ class EngineProcessor extends AudioWorkletProcessor {
   private frames = 0;
   private failed = false;
   private headphones: HeadphoneRouting = 'off';
+  private preview: { left: Float32Array; right: Float32Array; ptr: number; offset: number; play: boolean; toMaster: boolean } | null = null;
   private loadAvg = 0; // smoothed over ~1 s: the worklet clock may only have 1 ms resolution
 
   constructor(options: AudioWorkletNodeOptions) {
@@ -90,6 +91,17 @@ class EngineProcessor extends AudioWorkletProcessor {
         case 'cancelAutomation':
           engine.cancelAutomation(msg.param, msg.channel);
           break;
+        case 'schedule':
+          for (const ev of msg.events) engine.scheduleEvent(ev.frame, ev.deck, ev.cmd, ev.a ?? 0, ev.b ?? 0, ev.c ?? 0);
+          break;
+        case 'cancelEvents':
+          engine.cancelEvents();
+          break;
+        case 'previewLoad': {
+          const ptr = engine.previewAlloc(msg.left.length);
+          this.preview = { left: msg.left, right: msg.right, ptr, offset: 0, play: msg.play, toMaster: msg.toMaster };
+          break;
+        }
         case 'load': {
           // A newer load for the same deck supersedes one still uploading.
           this.uploads = this.uploads.filter((u) => {
@@ -153,6 +165,21 @@ class EngineProcessor extends AudioWorkletProcessor {
           this.post({ type: 'loaded', deck: up.deck, loadId: up.loadId, frames: up.frames });
         } else if (this.quantaSinceTelemetry === 0) {
           this.post({ type: 'loadProgress', deck: up.deck, loadId: up.loadId, progress: up.progress });
+        }
+      }
+
+      // 1b. preview clip upload (chunked like tracks)
+      if (this.preview) {
+        const pv = this.preview;
+        const frames = pv.left.length;
+        const n = Math.min(UPLOAD_FRAMES_PER_QUANTUM, frames - pv.offset);
+        engine.previewChannel(pv.ptr, frames, 0).set(pv.left.subarray(pv.offset, pv.offset + n), pv.offset);
+        engine.previewChannel(pv.ptr, frames, 1).set(pv.right.subarray(pv.offset, pv.offset + n), pv.offset);
+        pv.offset += n;
+        if (pv.offset >= frames) {
+          this.preview = null;
+          if (pv.play) engine.mixerCommand(MixerCommand.PreviewPlay, 0, pv.toMaster ? 1 : 0);
+          this.post({ type: 'previewReady', seconds: frames / sampleRate });
         }
       }
 

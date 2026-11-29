@@ -4,7 +4,7 @@ Three layers, all runnable headless (no sound card needed):
 
 | Layer | Command | What it proves |
 |---|---|---|
-| Native engine acceptance tests (147 checks) | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
+| Native engine acceptance tests (159 checks) | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
 | WASM + analysis tests | `cd app && npm test` | The exact `hdj-engine.wasm` shipped to the browser, driven through the same `WasmEngine`/`TrackUpload` code as the AudioWorklet, in 128-frame quanta. |
 | Browser end-to-end | `cd app && npm run build && npm run e2e` | Real Chromium + AudioWorklet: power on, import files through the UI, load decks, press PLAY/CUE/hot cue/loop/CUT buttons, move faders; asserts on live engine telemetry; saves screenshots to `app/tests/e2e/out/`. Needs Playwright (`npm i -D playwright` if not installed globally). |
 
@@ -21,8 +21,8 @@ Offline mixing of your own files: `./engine/build/hdj_render A.wav B.wav mix.wav
 | 4 | Sync BPM + beat phase | ✅ Phase 4 | native `testSyncTempoAndPhase`: B (128) synced to A (124), A measured on master and B on the headphone bus — B's beats land within 3 ms of A's, and stay locked after the leader changes tempo; double-time sync; browser e2e: SYNC button, tempo 124/128, phase error < 2 % of a beat |
 | 5 | Crossfader blend in real time | ✅ Phase 1 | native `testCrossfader` (isolation > 60 dB at the ends, constant power ±1 dB, click-free), e2e |
 | 6 | Bass swap transition | ✅ engine (Phase 2) · AI-triggered in Phase 5 | native `testBassSwapAutomation`: EQ-low swap scheduled on the automation clock + S-curve crossfade; only A's bass before, only B's after, never both at full level in any 50 ms window |
-| 7 | Smart Switch automatic transition | ⏳ Phase 5 | |
-| 8 | Switch Manual/AI without interrupting playback | ⏳ Phase 5 | architecture guarantees it (same engine, only the command source changes) |
+| 7 | Smart Switch automatic transition | ✅ Phase 5 | `app/tests/transition.test.ts`: all 10 styles executed by the WASM engine on two tracks (124 / 128 BPM) — phrase-aligned start, tempo matched, bars aligned, phase locked during the overlap, only the new track at the end, no doubled bass for EQ styles, limiter < 6 dB; browser e2e: FULL AUTO Bass Swap via SMART SWITCH completes (B on air, A stopped, EQs reset) |
+| 8 | Switch Manual/AI without interrupting playback | ✅ Phase 5 | browser e2e: Manual → AI → Manual → AI while deck A plays; position keeps advancing, deck never stops |
 | 9 | Analyse BPM and key of several files | ◐ BPM ✅ (Phase 4) · key ⏳ Phase 6 | `app/tests/beats.test.ts`: 7 tracks (house 124, techno 132 + noise, hip-hop 90, DnB 174, 100 with intro, 122.5, 48 kHz 126): BPM exact, grid < 10 ms, downbeats; noise/pads give low confidence; e2e: 124 and 128 BPM detected in the app |
 | 10 | Output is real mixed audio | ✅ Phase 1 | all native tests analyse rendered PCM; `hdj_render` writes the mix to WAV; e2e reads post-limiter master peaks from the engine |
 
@@ -53,3 +53,8 @@ therefore uses 80 ms blocks with exactly 4× overlap (measured −27 % CPU vs Hi
 Phase 4 checks: sync tempo/phase/leader change/unsync, sync-on-play with 87↔174 double time,
 quantized hot cue snapping and phase-preserving jumps, beat loops (exact length, start on a
 beat, ½ beat), beat jump, quantized loop in/out.
+
+Phase 5 checks: sample-accurate scheduled play (first sample on the requested frame), echo
+tail continuing after the fader closes with ½-beat repeats, preview clip routed to the
+headphones only, tempo automation; Camelot parsing/compatibility/key-fix; recommendation
+rules; browser preview rendered by the offline engine and played in the headphones.

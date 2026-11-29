@@ -6,6 +6,8 @@ import { Deck } from './ui/Deck.tsx';
 import { Mixer } from './ui/Mixer.tsx';
 import { DetailWaveform } from './ui/Waveforms.tsx';
 import { TrackTray } from './ui/TrackTray.tsx';
+import { SmartPanel } from './ui/SmartPanel.tsx';
+import { smart, smartActions } from './ai/smartDj.ts';
 import { Settings } from './ui/Settings.tsx';
 import { installShortcuts } from './ui/shortcuts.ts';
 
@@ -48,6 +50,19 @@ function PowerOverlay() {
   );
 }
 
+function BottomArea() {
+  const tab = useStore(smart, (s) => s.bottomTab);
+  return (
+    <section className="bottom">
+      <div className="bottom-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'tracks'} className={tab === 'tracks' ? 'is-on' : ''} onClick={() => smartActions.set({ bottomTab: 'tracks' })}>TRACKS</button>
+        <button type="button" role="tab" aria-selected={tab === 'smart'} className={tab === 'smart' ? 'is-on' : ''} onClick={() => smartActions.set({ bottomTab: 'smart' })}>AI SMART DJ</button>
+      </div>
+      <div className="bottom-body">{tab === 'tracks' ? <TrackTray /> : <SmartPanel />}</div>
+    </section>
+  );
+}
+
 export function App() {
   useEffect(() => installShortcuts(), []);
   return (
@@ -62,7 +77,7 @@ export function App() {
         <Mixer />
         <Deck deck={1} />
       </main>
-      <TrackTray />
+      <BottomArea />
       <Settings />
       <PowerOverlay />
     </div>
