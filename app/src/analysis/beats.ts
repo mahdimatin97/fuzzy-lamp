@@ -30,7 +30,7 @@ const FPS = 200; // onset frames per second
 
 // ---------------------------------------------------------------- FFT (radix-2, in place)
 
-function makeFft(n: number) {
+export function makeFft(n: number) {
   const levels = Math.log2(n);
   const rev = new Uint32Array(n);
   for (let i = 0; i < n; i++) {

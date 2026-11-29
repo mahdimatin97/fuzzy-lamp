@@ -1,13 +1,9 @@
-# Technical limitations (current: Phase 5)
+# Technical limitations (current: Phase 6)
 
 Honest list of what the software does **not** do yet, or does with known constraints.
 
 ## Not implemented yet (by phase)
 
-* **Phase 6** — key detection from audio (Camelot logic already works with tag keys), energy
-  analysis and phrase/section detection (intro, chorus, breakdown, drop). Until then the
-  planner uses 8-bar phrases of the beat grid, the memory cue / hot cue A as entry points, and
-  the ENERGY bar shows "Phase 6".
 * **Phase 7** — effects and stem separation.
 * **Phase 8** — persistent library, playlists, history. The track tray holds the files
   imported in the current session only.
@@ -20,8 +16,15 @@ Honest list of what the software does **not** do yet, or does with known constra
   when it starts). Touching an automated control takes it over; ABORT cancels the rest.
 * **Preview** re-decodes both files and renders up to 75 s offline (a few seconds of work);
   while a deck is playing it needs a headphone output (split or 3-4).
-* **AI recommendation** is rule-based (tempo gap, grid confidence, key relation, remaining
-  time, hot cue A). Energy and song structure join in Phase 6.
+* **AI recommendation** is rule-based (tempo gap, grid confidence, key relation, energy
+  difference, detected drop / hot cue A, remaining time) — transparent, not a trained model.
+* **Key detection** finds one global key per track (no key changes). Ambiguous material (a
+  single repeated chord, atonal or heavily percussive music) gets low confidence — shown with
+  a "?" and not used for harmonic decisions below 30 %. Relative major/minor (e.g. Am / C)
+  is the most common confusion; both share the Camelot number.
+* **Song structure** is derived from energy and band levels on the beat grid (not from
+  melody/lyrics), so "verse" vs "chorus" is an energy distinction; sections are found on 4/8-bar
+  phrases and need a reliable beat grid. Loop-based tracks with no arrangement get one section.
 
 * **Beat grids are constant-tempo.** Live drummers, tempo changes or old recordings with
   drifting tempo get a single average BPM (lower confidence); Sync then corrects drift

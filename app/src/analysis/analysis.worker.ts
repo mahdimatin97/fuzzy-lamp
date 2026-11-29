@@ -1,8 +1,10 @@
 // Analysis worker: keeps heavy, non-real-time analysis off the UI and audio threads.
-// Sends the waveform first (fast), then the beat grid (BPM, phase, downbeat, confidence).
-// Phase 6 adds key, energy and phrase analysis here.
+// Sends the waveform first (fast), then the beat grid (BPM, phase, downbeat, confidence),
+// then key, energy level and song structure (sections).
 import { analyzeWaveform } from './waveform.ts';
 import { analyzeBeats } from './beats.ts';
+import { detectKey } from './key.ts';
+import { analyzeStructure } from './structure.ts';
 
 export interface AnalysisRequest {
   id: number;
@@ -23,4 +25,13 @@ self.onmessage = (e: MessageEvent<AnalysisRequest>) => {
     post({ id, kind: 'error', message: String(err) });
   }
   post({ id, kind: 'beats', grid });
+  // key, energy and song structure (structure needs the beat grid)
+  let key = null, structure = null;
+  try {
+    key = detectKey(left, right, sampleRate);
+    if (grid && grid.confidence >= 0.2) structure = analyzeStructure(left, right, sampleRate, grid);
+  } catch (err) {
+    post({ id, kind: 'error', message: String(err) });
+  }
+  post({ id, kind: 'tonal', key, structure });
 };

@@ -3,6 +3,7 @@
 import { useRef } from 'react';
 import { engine } from '../engine/EngineClient.ts';
 import type { WaveformData } from '../analysis/waveform.ts';
+import { SECTION_COLORS, type Section } from '../analysis/structure.ts';
 import { DECK_COLORS, HOT_CUE_COLORS, useAnimationFrame, useHiDpiCanvas, capturePointer } from './hooks.ts';
 
 function bandColor(wf: WaveformData, i0: number, i1: number): { amp: number; color: string } {
@@ -101,11 +102,31 @@ export function OverviewWaveform({ deck }: { deck: number }) {
       ctx.fillStyle = 'rgba(255,255,255,0.18)';
       for (let t = info.grid.firstBeat; t < d.duration; t += phrase) ctx.fillRect(Math.round((t / d.duration) * w), 0, 1, 4);
     }
+    drawSections(ctx, info.structure?.sections, (t) => (t / d.duration) * w, w, 5, true);
     drawMarkers(ctx, deck, d.duration, (t) => (t / d.duration) * w, h, true);
     ctx.fillStyle = '#fff';
     ctx.fillRect(Math.round(playX) - 1, 0, 2, h);
   });
   return <canvas ref={ref} className="wave-overview" {...handlers} aria-label={`Deck ${'AB'[deck]} overview waveform`} />;
+}
+
+/** Coloured song-structure strip along the top edge (with labels in the detail view). */
+function drawSections(ctx: CanvasRenderingContext2D, sections: Section[] | undefined, toX: (t: number) => number, w: number, height: number, compact: boolean) {
+  if (!sections) return;
+  for (const s of sections) {
+    const x0 = Math.max(0, toX(s.start)), x1 = Math.min(w, toX(s.end));
+    if (x1 <= 0 || x0 >= w) continue;
+    ctx.fillStyle = SECTION_COLORS[s.label];
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(x0, 0, Math.max(1, x1 - x0 - 1), height);
+    ctx.globalAlpha = 1;
+    if (!compact && x1 - x0 > 50) {
+      ctx.font = 'bold 9px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = SECTION_COLORS[s.label];
+      ctx.fillText(s.label.toUpperCase(), Math.max(x0, 0) + 4, height + 10);
+    }
+  }
 }
 
 function drawMarkers(
@@ -205,6 +226,7 @@ export function DetailWaveform({ deck }: { deck: number }) {
         ctx.fillStyle = color;
         ctx.fillRect(x, mid - a, 1, a * 2);
       }
+      drawSections(ctx, info.structure?.sections, toX, w, 4, false);
       drawMarkers(ctx, deck, d.duration, toX, h, false);
     } else {
       ctx.fillStyle = 'rgba(255,255,255,0.2)';

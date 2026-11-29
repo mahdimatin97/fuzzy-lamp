@@ -10,7 +10,8 @@
 // Everything executes inside the audio engine, so the result is sample-accurate.
 
 import { DeckCommand, MixerCommand } from '../engine/protocol.generated.ts';
-import { keyCompatibility, parseKey, suggestKeyShift, type CamelotKey, type KeyCompatibility } from './camelot.ts';
+import { keyCompatibility, parseKey, shiftKey, suggestKeyShift, type CamelotKey, type KeyCompatibility } from './camelot.ts';
+import type { Section } from '../analysis/structure.ts';
 
 export type TransitionStyle = 'smooth' | 'classic' | 'beatsync' | 'bassswap' | 'filter' | 'echo' | 'buildup' | 'cut' | 'long' | 'manual';
 export type StartMode = 'nextBar' | 'nextPhrase' | 'outro' | { atSeconds: number };
@@ -42,8 +43,11 @@ export interface DeckSnapshot {
   hotCues: number[];
   loopActive: boolean;
   confidence: number; // beat-grid confidence 0..1
-  key?: string | null; // tag key (Phase 6: detected key)
+  key?: string | null; // detected key (or tag key)
+  keySource?: 'detected' | 'tag' | null;
   keyShift: number;
+  energy?: number; // 1..10
+  sections?: Section[];
 }
 
 export interface PlanRequest {
@@ -111,6 +115,7 @@ export interface TransitionPlan {
 export interface Compatibility {
   bpm: { outBpm: number; inBpm: number; tempoChange: number; score: number; multiplier: number } | null;
   key: (KeyCompatibility & { outKey: CamelotKey | null; inKey: CamelotKey | null; suggestShift: number }) | null;
+  energy: { out: number; in: number; diff: number; score: number } | null;
   grid: number; // min grid confidence
 }
 
@@ -124,6 +129,11 @@ export interface Recommendation {
 
 // ---------------------------------------------------------------- analysis of the pair
 
+const firstSection = (d: DeckSnapshot, label: string): Section | null => d.sections?.find((x) => x.label === label) ?? null;
+/** First "main" section of a track (after the intro): where the energy arrives. */
+const mainSection = (d: DeckSnapshot): Section | null =>
+  d.sections?.find((x) => ['drop', 'chorus'].includes(x.label)) ?? d.sections?.find((x) => x.label !== 'intro') ?? null;
+
 export function compatibility(out: DeckSnapshot, inc: DeckSnapshot): Compatibility {
   let bpm: Compatibility['bpm'] = null;
   if (out.gridBpm > 0 && inc.gridBpm > 0) {
@@ -135,15 +145,22 @@ export function compatibility(out: DeckSnapshot, inc: DeckSnapshot): Compatibili
     const score = Math.max(0, 1 - Math.max(0, Math.abs(change) - 2) / 10); // ≤2 % perfect, ≥12 % poor
     bpm = { outBpm, inBpm: inc.gridBpm, tempoChange: change, score, multiplier: m };
   }
-  const outKey = parseKey(out.key ?? null);
-  const inKeyRaw = parseKey(inc.key ?? null);
+  // keys as they sound now (each deck's key shift applied)
+  const outParsed = parseKey(out.key ?? null), inParsed = parseKey(inc.key ?? null);
+  const outKey = outParsed && out.keyShift ? shiftKey(outParsed, Math.round(out.keyShift)) : outParsed;
+  const inKeyRaw = inParsed && inc.keyShift ? shiftKey(inParsed, Math.round(inc.keyShift)) : inParsed;
   let key: Compatibility['key'] = null;
   if (outKey && inKeyRaw) {
     const base = keyCompatibility(outKey, inKeyRaw)!;
     const sug = suggestKeyShift(outKey, inKeyRaw);
     key = { ...base, outKey, inKey: inKeyRaw, suggestShift: sug && sug.compat.score > base.score + 0.2 ? sug.semitones : 0 };
   }
-  return { bpm, key, grid: Math.min(out.confidence, inc.confidence) };
+  let energy: Compatibility['energy'] = null;
+  if (out.energy !== undefined && inc.energy !== undefined) {
+    const diff = inc.energy - out.energy;
+    energy = { out: out.energy, in: inc.energy, diff, score: Math.max(0, 1 - Math.max(0, Math.abs(diff) - 1) / 5) };
+  }
+  return { bpm, key, energy, grid: Math.min(out.confidence, inc.confidence) };
 }
 
 /** Rule-based recommendation (Phase 6 adds energy and phrase structure). */
@@ -171,10 +188,16 @@ export function recommend(out: DeckSnapshot, inc: DeckSnapshot): Recommendation 
     style = 'bassswap';
     bars = 8;
     reasons.push(`keys clash (${c.key.relation}): keep the overlap short and swap on a downbeat`);
-  } else if (inc.hotCues[0] >= 0 && Math.abs(c.bpm.tempoChange) < 4) {
+  } else if ((inc.hotCues[0] >= 0 || firstSection(inc, 'drop')) && Math.abs(c.bpm.tempoChange) < 4 && (c.energy ? c.energy.diff >= 2 : inc.hotCues[0] >= 0)) {
     style = 'buildup';
     bars = 8;
-    reasons.push('incoming has hot cue A: build up and drop into it');
+    reasons.push(
+      inc.hotCues[0] >= 0 ? 'incoming has hot cue A: build up and drop into it' : `energy rises (${c.energy!.out}→${c.energy!.in}): build up and drop into the incoming drop`,
+    );
+  } else if (c.energy && c.energy.diff <= -3) {
+    style = 'smooth';
+    bars = 32;
+    reasons.push(`energy drops (${c.energy.out}→${c.energy.in}): long smooth blend to bring the floor down gently`);
   } else {
     style = 'classic';
     bars = 16;
@@ -197,7 +220,7 @@ export function recommend(out: DeckSnapshot, inc: DeckSnapshot): Recommendation 
       reasons.push(`shortened to ${allowed} bars to finish before the track ends`);
     }
   }
-  const factors = [c.bpm?.score ?? 0.3, Math.max(0.2, c.grid), c.key ? 0.5 + 0.5 * c.key.score : 0.8];
+  const factors = [c.bpm?.score ?? 0.3, Math.max(0.2, c.grid), c.key ? 0.5 + 0.5 * c.key.score : 0.8, c.energy ? 0.6 + 0.4 * c.energy.score : 0.85];
   const confidence = factors.reduce((a, b) => a * b, 1) ** (1 / factors.length);
   return { style, bars, confidence, reasons, compatibility: c };
 }
@@ -250,7 +273,18 @@ export function plan(req: PlanRequest): TransitionPlan {
     const unit = req.start === 'nextBar' ? 4 : 32; // beats
     let k = Math.ceil((outBeatsNow + (prep * rate) / (60 / out.gridBpm)) / unit) * unit;
     startIn = timeToBeat(k);
-    if (req.start === 'outro') {
+    const outro = out.sections?.find((x) => x.label === 'outro');
+    if (req.start === 'outro' && outro) {
+      // Phrase matching: start where the outgoing track's outro begins (for echo / build-up the
+      // cut lands on the outro, so the lead-in starts `duration` earlier).
+      const tOutro = (outro.start - out.position) / rate;
+      const t = tOutro - leadIn;
+      if (t >= prep && t + duration <= remaining) {
+        startIn = t;
+        summary.push(`starts on the outgoing outro (bar ${outro.startBar + 1})`);
+      } else warnings.push('the outgoing outro is too close or too short: using the latest phrase that fits');
+    }
+    if (req.start === 'outro' && !summary.some((l) => l.includes('outro'))) {
       // latest phrase boundary that still finishes 2 bars before the outgoing track ends
       const latest = remaining - (duration - 0) - 2 * barSec;
       let kk = k;
@@ -274,12 +308,28 @@ export function plan(req: PlanRequest): TransitionPlan {
   const inBar = 4 * inBeat;
   const snapDown = (t: number) => inc.firstBeat + Math.max(0, Math.round((t - inc.firstBeat) / inBar)) * inBar;
   let entry: number;
+  const blendStyles: TransitionStyle[] = ['smooth', 'classic', 'beatsync', 'bassswap', 'filter', 'long'];
+  const main = mainSection(inc);
+  const drop = firstSection(inc, 'drop');
   if (req.style === 'buildup' && inc.hotCues[0] >= 0) {
     entry = snapDown(inc.hotCues[0]);
     summary.push(`incoming enters at hot cue A (drop) ${entry.toFixed(2)} s`);
+  } else if (req.style === 'buildup' && drop) {
+    entry = snapDown(drop.start);
+    summary.push(`incoming enters straight on its drop (bar ${drop.startBar + 1})`);
   } else if (inc.cue > 0.05) {
     entry = snapDown(inc.cue);
     summary.push(`incoming enters at its cue point, bar-aligned ${entry.toFixed(2)} s`);
+  } else if (blendStyles.includes(req.style) && main && main.start > inc.firstBeat) {
+    // Phrase matching: start the incoming so its main section (drop/chorus) arrives exactly when
+    // the transition ends — its intro is what gets mixed in.
+    const lead = bars * inBar; // incoming track seconds covered by the transition
+    entry = Math.max(inc.firstBeat, inc.firstBeat + Math.round((main.start - lead - inc.firstBeat) / inBar) * inBar);
+    summary.push(
+      entry > inc.firstBeat + 0.01
+        ? `incoming ${main.label} lands as the transition ends (enters at bar ${Math.round((entry - inc.firstBeat) / inBar) + 1})`
+        : `incoming intro mixed in from bar 1; its ${main.label} follows at bar ${main.startBar + 1}`,
+    );
   } else {
     entry = inc.firstBeat;
     summary.push(`incoming enters at bar 1 (${entry.toFixed(2)} s)`);
@@ -457,7 +507,7 @@ export function plan(req: PlanRequest): TransitionPlan {
   return {
     style: req.style,
     startFrame: F(T),
-    endFrame: F(endT + 0.1),
+    endFrame: F(endT + 0.3), // after the last reset lane / sync-off event
     startIn: T,
     duration: D + leadIn * 0,
     bars,

@@ -10,6 +10,8 @@ import { Fader, PadButton } from './controls.tsx';
 import { JogWheel } from './JogWheel.tsx';
 import { OverviewWaveform } from './Waveforms.tsx';
 import { DECK_COLORS, HOT_CUE_COLORS, formatTime } from './hooks.ts';
+import { camelotLabel, parseKey, shiftKey } from '../ai/camelot.ts';
+import { SECTION_COLORS, sectionAt } from '../analysis/structure.ts';
 
 export function Deck({ deck }: { deck: number }) {
   const t = useStore(engine.store, (s) => s.telemetry.decks[deck]);
@@ -89,7 +91,7 @@ export function Deck({ deck }: { deck: number }) {
 
       <div className="deck-readouts">
         <BpmBox deck={deck} trackBpm={trackBpm} source={bpmSource} tempoPct={tempoPct} loaded={t.loaded} />
-        <Readout label="KEY" value={(info.meta?.tagKey ?? '—') + (keyShift ? ` ${keyShift > 0 ? '+' : ''}${keyShift}` : '')} />
+        <KeyReadout deck={deck} keyShift={keyShift} />
         <Readout label="TEMPO" value={`${tempoPct >= 0 ? '+' : ''}${tempoPct.toFixed(2)}%`} accent={tempoPct !== 0} />
         <Readout label="PITCH" value={`${pitchSemis >= 0 ? '+' : ''}${pitchSemis.toFixed(2)} st`} accent={Math.abs(pitchSemis) > 0.005} />
         <Readout label="ELAPSED" value={formatTime(t.position)} />
@@ -141,6 +143,7 @@ export function Deck({ deck }: { deck: number }) {
             </div>
           </div>
           <BeatCounter beats={t.beats} hasGrid={t.gridBpm > 0} synced={t.synced} phaseError={t.phaseError} />
+          <SectionInfo deck={deck} position={t.position} />
         </div>
 
         <div className="deck-tempo">
@@ -377,6 +380,41 @@ function GridBar({ deck }: { deck: number }) {
       <button type="button" className="chip" disabled={!g} onClick={() => actions.gridScale(deck, 0.5)} title="Half BPM">½×</button>
       <button type="button" className="chip" disabled={!g} onClick={() => actions.gridScale(deck, 2)} title="Double BPM">2×</button>
       <button type="button" className="chip" disabled={!g} onClick={() => actions.setDownbeatHere(deck)} title="Make the beat at the playhead the first beat of a bar">DOWNBEAT</button>
+    </div>
+  );
+}
+
+/** Detected key (Camelot + name) with the key shift applied; tag key as fallback. */
+function KeyReadout({ deck, keyShift }: { deck: number; keyShift: number }) {
+  const info = useStore(engine.store, (s) => s.decks[deck]);
+  const detected = info.key ? info.key.key : null;
+  const unsure = !!info.key && info.key.confidence < 0.3;
+  const base = detected ?? parseKey(info.meta?.tagKey);
+  const k = base && keyShift ? shiftKey(base, keyShift) : base;
+  const title = detected
+    ? `Detected ${info.key!.key.name} (${Math.round(info.key!.confidence * 100)} % confidence, tuning ${info.key!.tuningCents > 0 ? '+' : ''}${info.key!.tuningCents} cents)`
+    : info.meta?.tagKey
+      ? `From the file tag: ${info.meta.tagKey}`
+      : info.analyzing ? 'Analysing…' : 'No key detected';
+  return (
+    <div className={`readout ${keyShift ? 'is-accent' : ''}`} title={title}>
+      <div className="readout-label">KEY {detected ? <span className="bpm-src">AUTO</span> : base ? <span className="bpm-src">TAG</span> : null}</div>
+      <div className="readout-value">{k ? `${camelotLabel(k)} ${k.name}${unsure ? '?' : ''}` : '—'}</div>
+    </div>
+  );
+}
+
+/** Current song section and the track's energy level. */
+function SectionInfo({ deck, position }: { deck: number; position: number }) {
+  const structure = useStore(engine.store, (s) => s.decks[deck].structure);
+  if (!structure) return <div className="section-info muted">{'\u00a0'}</div>;
+  const sec = sectionAt(structure.sections, position);
+  const next = sec ? structure.sections[structure.sections.indexOf(sec) + 1] : null;
+  return (
+    <div className="section-info">
+      {sec && <span className="sec-chip" style={{ background: SECTION_COLORS[sec.label] }}>{sec.label.toUpperCase()}</span>}
+      {next && <span className="muted">→ {next.label} in {Math.max(0, next.start - position).toFixed(0)} s</span>}
+      <span className="energy" title="Energy level of the track (1–10)">E{structure.energyLevel}</span>
     </div>
   );
 }

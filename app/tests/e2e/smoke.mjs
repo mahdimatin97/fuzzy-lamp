@@ -96,6 +96,14 @@ try {
   check(Math.abs(t.decks[0].gridBpm - 124) < 0.05 && Math.abs(t.decks[1].gridBpm - 128) < 0.05, `auto BPM: A ${t.decks[0].gridBpm}, B ${t.decks[1].gridBpm}`);
   const gridText = await page.locator('section.deck[data-deck=A] .grid-info').textContent();
   check(/124\.00 BPM · AUTO/.test(gridText), `grid shown: "${gridText.trim()}"`);
+  // ---- Phase 6: key + energy + structure analysis
+  await page.waitForFunction(() => window.hdj.store.get().decks.every((d) => d.key && d.structure), null, { timeout: 30000 });
+  const tonal = await page.evaluate(() => window.hdj.store.get().decks.map((d) => ({ key: d.key.key.name, cam: `${d.key.key.number}${d.key.key.letter}`, conf: d.key.confidence, energy: d.structure.energyLevel, sections: d.structure.sections.length })));
+  check(tonal[1].cam === '8B', `key detected on deck B: ${tonal[1].key} (${tonal[1].cam}, ${Math.round(tonal[1].conf * 100)} %)`);
+  check(tonal.every((x) => x.energy >= 1 && x.energy <= 10 && x.sections >= 1), `energy levels ${tonal.map((x) => x.energy).join(' / ')}, sections ${tonal.map((x) => x.sections).join(' / ')}`);
+  const keyText = await page.locator('section.deck[data-deck=B] .readout', { hasText: 'KEY' }).textContent();
+  check(/8B C/.test(keyText ?? ''), `deck B key readout "${keyText}"`);
+
   await page.locator('section.deck[data-deck=B] .btn-sync').click();
   await page.waitForTimeout(2500);
   t = await tel();
@@ -279,7 +287,8 @@ try {
   await page.waitForFunction(() => document.querySelector('.sd-msg')?.textContent?.includes('complete'), null, { timeout: 30000 });
   t = await tel();
   check(!t.decks[0].playing && t.decks[1].playing && t.mixer.crossfader > 0.99, 'TEST 7: Smart Switch finished — B on air, A stopped, crossfader on B');
-  check(t.mixer.eq[0][0] === 0 && t.mixer.eq[1][0] === 0, 'EQs reset after the bass swap');
+  check(t.mixer.eq[0][0] === 0 && t.mixer.eq[1][0] === 0, `EQs reset after the bass swap (low A ${t.mixer.eq[0][0]}, low B ${t.mixer.eq[1][0]})`);
+  console.log('    plan:', await page.evaluate(() => JSON.stringify(window.hdjSmart?.get().plan?.summary)), await page.locator('.sd-msg').allTextContents());
 
   // emergency cut on B
   await page.locator('.btn-cut').nth(1).click();

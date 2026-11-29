@@ -5,6 +5,7 @@ import { engine } from '../engine/EngineClient.ts';
 import { useStore } from '../state/store.ts';
 import { STYLES, compatibility, type TransitionPlan } from '../ai/planner.ts';
 import { camelotLabel, parseKey } from '../ai/camelot.ts';
+import { sectionAt } from '../analysis/structure.ts';
 import { currentRecommendation, draftPlan, pair, smart, smartActions } from '../ai/smartDj.ts';
 import { DECK_COLORS } from './hooks.ts';
 
@@ -47,15 +48,16 @@ export function SmartPanel() {
   const countdown = s.plan && s.status === 'scheduled' ? (s.plan.startFrame - f) / sr : 0;
   const deckLine = (d: number, role: string) => {
     const dt = t.decks[d], info = decks[d];
-    const key = parseKey(info.meta?.tagKey);
+    const key = parseKey(engine.snapshot(d).key);
+    const sec = sectionAt(info.structure?.sections, dt.position);
     return (
       <div className="sd-deck" style={{ ['--deck' as string]: DECK_COLORS[d] }}>
         <b>{'AB'[d]}</b>
         <span className="sd-role">{role}</span>
         <span className="sd-title">{info.meta?.title ?? '—'}</span>
         <span className="sd-meta">
-          {dt.gridBpm ? `${dt.gridBpm.toFixed(1)} BPM` : 'no grid'} · key {key ? `${key.name} ${camelotLabel(key)}` : '—'} · grid {info.grid ? `${Math.round(info.grid.confidence * 100)}%` : '—'}
-          {dt.playing ? ` · ${Math.max(0, dt.duration - dt.position).toFixed(0)} s left` : ''}
+          {dt.gridBpm ? `${dt.gridBpm.toFixed(1)} BPM` : 'no grid'} · {key ? `${camelotLabel(key)} ${key.name}` : 'key —'} · E{info.structure?.energyLevel ?? '—'}
+          {sec ? ` · ${sec.label}` : ''}{dt.playing ? ` · ${Math.max(0, dt.duration - dt.position).toFixed(0)} s left` : ''}
         </span>
       </div>
     );
@@ -71,8 +73,8 @@ export function SmartPanel() {
       <div className="sd-col sd-compat">
         <div className="sd-head">COMPATIBILITY</div>
         <Bar label="BPM" value={comp?.bpm ? comp.bpm.score : null} text={comp?.bpm ? `${comp.bpm.tempoChange >= 0 ? '+' : ''}${comp.bpm.tempoChange.toFixed(1)} %` : 'needs grids'} title="Tempo change the incoming deck needs" />
-        <Bar label="KEY" value={comp?.key ? comp.key.score : null} text={comp?.key ? `${comp.key.relation}${comp.key.suggestShift ? ` (fix ${comp.key.suggestShift > 0 ? '+' : ''}${comp.key.suggestShift})` : ''}` : 'needs key tags (detection: Phase 6)'} />
-        <Bar label="ENERGY" value={null} text="Phase 6" title="Energy analysis arrives in Phase 6" />
+        <Bar label="KEY" value={comp?.key ? comp.key.score : null} text={comp?.key ? `${camelotLabel(comp.key.outKey)}→${camelotLabel(comp.key.inKey)} ${comp.key.relation}${comp.key.suggestShift ? ` (fix ${comp.key.suggestShift > 0 ? '+' : ''}${comp.key.suggestShift})` : ''}` : decks[out].key && decks[inc].key ? 'keys uncertain (low confidence)' : 'analysing keys…'} />
+        <Bar label="ENERGY" value={comp?.energy ? comp.energy.score : null} text={comp?.energy ? `${comp.energy.out} → ${comp.energy.in} (${comp.energy.diff >= 0 ? '+' : ''}${comp.energy.diff})` : 'analysing…'} title="Energy level 1–10 of the current and next track" />
         <Bar label="AI" value={rec ? rec.confidence : null} text={rec ? `${Math.round(rec.confidence * 100)} % confidence` : '—'} />
       </div>
       <div className="sd-col sd-settings">

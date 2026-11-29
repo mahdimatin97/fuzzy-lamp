@@ -4,7 +4,7 @@ Professional DJ mixing software with a real-time C++ audio engine — two indepe
 with real time-stretching (tempo without pitch) and pitch-shifting (key without tempo), a
 central mixer, and (from Phase 5) an AI Smart Transition engine that drives the same mixer.
 
-**Current status: Phase 5 complete** — architecture, audio engine, two fully working decks,
+**Current status: Phase 6 complete** — architecture, audio engine, two fully working decks,
 full DJ mixer with headphone cue and an automation scheduler, professional UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
 design, pipeline, engine choice, roadmap and risks, [docs/TESTING.md](docs/TESTING.md) for
 the acceptance-test status and [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for what is not
@@ -34,8 +34,11 @@ there yet.
   confidence), grid editing (shift, ½×/2×, DOWNBEAT), beat and bar lines on the waveform,
   bar.beat counter, **SYNC** (tempo + beat-phase lock, the first synced deck leads),
   **Q**uantize, auto beat loops ½–16, beat jump ±4/±16, master BPM in the top bar.
+* **Track analysis**: key detection (Camelot, with tuning), energy level 1–10, and song structure
+  (intro, verse, chorus, breakdown, build-up, drop, outro) drawn as a coloured strip on the
+  waveforms, with the current section on each deck.
 * **AI Smart DJ** (top bar: MANUAL / AI SMART DJ, bottom tab): analysis of the current and
-  next track, BPM / key compatibility, recommended transition with confidence, 10 styles
+  next track, BPM / key compatibility, recommended transition with confidence, structure-aware 10 styles
   (Smooth Blend, Classic DJ Mix, Beat Sync Mix, Bass Swap, Filter Sweep, Echo Out, Build Up &
   Drop, Quick Cut, Long Blend, Custom Manual), 4/8/16/32 bars or custom seconds, start on the
   next bar / phrase / outro, **PREVIEW** (rendered by the engine, heard in the headphones),
@@ -82,7 +85,7 @@ automatically by `dev`/`build`) to regenerate the TypeScript protocol.
 
 ```bash
 ./engine/build/hdj_tests engine/build/test-output   # 159 measured checks on rendered audio
-cd app && npm test                                  # WASM, beat-analysis and smart-transition tests
+cd app && npm test                                  # WASM, analysis (BPM/key/structure) and smart-transition tests
 cd app && npm run build && npm run e2e              # real browser end-to-end
 ```
 

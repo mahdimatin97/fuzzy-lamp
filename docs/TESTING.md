@@ -23,7 +23,7 @@ Offline mixing of your own files: `./engine/build/hdj_render A.wav B.wav mix.wav
 | 6 | Bass swap transition | ✅ engine (Phase 2) · AI-triggered in Phase 5 | native `testBassSwapAutomation`: EQ-low swap scheduled on the automation clock + S-curve crossfade; only A's bass before, only B's after, never both at full level in any 50 ms window |
 | 7 | Smart Switch automatic transition | ✅ Phase 5 | `app/tests/transition.test.ts`: all 10 styles executed by the WASM engine on two tracks (124 / 128 BPM) — phrase-aligned start, tempo matched, bars aligned, phase locked during the overlap, only the new track at the end, no doubled bass for EQ styles, limiter < 6 dB; browser e2e: FULL AUTO Bass Swap via SMART SWITCH completes (B on air, A stopped, EQs reset) |
 | 8 | Switch Manual/AI without interrupting playback | ✅ Phase 5 | browser e2e: Manual → AI → Manual → AI while deck A plays; position keeps advancing, deck never stops |
-| 9 | Analyse BPM and key of several files | ◐ BPM ✅ (Phase 4) · key ⏳ Phase 6 | `app/tests/beats.test.ts`: 7 tracks (house 124, techno 132 + noise, hip-hop 90, DnB 174, 100 with intro, 122.5, 48 kHz 126): BPM exact, grid < 10 ms, downbeats; noise/pads give low confidence; e2e: 124 and 128 BPM detected in the app |
+| 9 | Analyse BPM and key of several files | ✅ Phase 4 + 6 | `app/tests/beats.test.ts`: 7 tracks (house 124, techno 132 + noise, hip-hop 90, DnB 174, 100 with intro, 122.5, 48 kHz 126): BPM exact, grid < 10 ms, downbeats; noise/pads give low confidence; `app/tests/key.test.ts`: 8 songs in different keys/modes incl. a +35-cent detuned recording and one without drums — all correct, drums alone give low confidence; e2e: 124 / 128 BPM and C major detected in the app |
 | 10 | Output is real mixed audio | ✅ Phase 1 | all native tests analyse rendered PCM; `hdj_render` writes the mix to WAV; e2e reads post-limiter master peaks from the engine |
 
 Additional Phase 1 checks: bit-exact playback at 1.0×, vinyl mode, tempo+key independence,
@@ -58,3 +58,10 @@ Phase 5 checks: sample-accurate scheduled play (first sample on the requested fr
 tail continuing after the fader closes with ½-beat repeats, preview clip routed to the
 headphones only, tempo automation; Camelot parsing/compatibility/key-fix; recommendation
 rules; browser preview rendered by the offline engine and played in the headphones.
+
+Phase 6 checks: key detection (Am, Am harmonic, C, F♯m, E♭, Dm, Gm +35 cents, E without
+drums; tuning measured), structure (EDM: intro/main/breakdown/build-up/drop/outro with every
+boundary on the exact bar; song: intro/verse/chorus/verse/chorus/outro), energy levels (quiet
+≤ 3, loud ≥ 7), planner phrase matching (incoming drop lands exactly at the end of the
+transition; Build Up & Drop enters on the drop; outro start and echo cut on the outro
+downbeat), energy-aware recommendations, keys compared with key shift applied.

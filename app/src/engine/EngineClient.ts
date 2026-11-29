@@ -15,6 +15,8 @@ import { decodeAudioFile } from '../audio/decode.ts';
 import { readMetadata, type TrackMeta } from '../audio/metadata.ts';
 import type { WaveformData } from '../analysis/waveform.ts';
 import type { BeatGrid } from '../analysis/beats.ts';
+import type { KeyResult } from '../analysis/key.ts';
+import type { StructureResult } from '../analysis/structure.ts';
 
 export type EngineStatus = 'off' | 'starting' | 'running' | 'suspended' | 'error';
 
@@ -25,6 +27,8 @@ export interface DeckInfo {
   grid: BeatGrid | null;
   gridSource: 'auto' | 'tag' | 'tap' | 'edit' | null;
   analyzing: boolean;
+  key: KeyResult | null; // detected key
+  structure: StructureResult | null; // energy level + sections
   loading: null | { stage: 'reading' | 'decoding' | 'uploading'; progress: number; name: string };
   error: string | null;
   loadId: number;
@@ -86,12 +90,14 @@ const emptyTelemetry = (): EngineTelemetry => ({
   dsp: { load: 0, peakLoad: 0, overloads: 0 },
 });
 
-const emptyDeckInfo = (): DeckInfo => ({ meta: null, file: null, waveform: null, grid: null, gridSource: null, analyzing: false, loading: null, error: null, loadId: 0 });
+const emptyDeckInfo = (): DeckInfo => ({ meta: null, file: null, waveform: null, grid: null, gridSource: null, analyzing: false, key: null, structure: null, loading: null, error: null, loadId: 0 });
 
 interface CachedAnalysis {
   waveform: WaveformData | null;
   grid: BeatGrid | null;
   gridSource: DeckInfo['gridSource'];
+  key?: KeyResult | null;
+  structure?: StructureResult | null;
 }
 
 const fileKey = (f: File, sampleRate: number) => `${f.name}|${f.size}|${f.lastModified}|${sampleRate}`;
@@ -123,7 +129,10 @@ export class EngineClient {
   private wasmBytes: ArrayBuffer | null = null;
   private analysis: Worker | null = null;
   private analysisId = 0;
-  private analysisWaiters = new Map<number, { waveform: (w: WaveformData) => void; beats: (g: BeatGrid | null) => void }>();
+  private analysisWaiters = new Map<
+    number,
+    { waveform: (w: WaveformData) => void; beats: (g: BeatGrid | null) => void; tonal: (t: { key: KeyResult | null; structure: StructureResult | null }) => void }
+  >();
   /** Analysis results of this session (persistent library storage is Phase 8). */
   private cache = new Map<string, CachedAnalysis>();
   private loadResolvers = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
@@ -346,24 +355,29 @@ export class EngineClient {
   private analyze(left: Float32Array, right: Float32Array, sampleRate: number) {
     if (!this.analysis) {
       this.analysis = new AnalysisWorker();
-      this.analysis.onmessage = (e: MessageEvent<{ id: number; kind: string; waveform?: WaveformData; grid?: BeatGrid | null; message?: string }>) => {
+      this.analysis.onmessage = (
+        e: MessageEvent<{ id: number; kind: string; waveform?: WaveformData; grid?: BeatGrid | null; key?: KeyResult | null; structure?: StructureResult | null; message?: string }>,
+      ) => {
         const w = this.analysisWaiters.get(e.data.id);
         if (!w) return;
         if (e.data.kind === 'waveform') w.waveform(e.data.waveform!);
-        else if (e.data.kind === 'beats') {
-          w.beats(e.data.grid ?? null);
+        else if (e.data.kind === 'beats') w.beats(e.data.grid ?? null);
+        else if (e.data.kind === 'tonal') {
+          w.tonal({ key: e.data.key ?? null, structure: e.data.structure ?? null });
           this.analysisWaiters.delete(e.data.id);
         } else if (e.data.kind === 'error') this.log('warn', `analysis: ${e.data.message}`);
       };
     }
     const id = ++this.analysisId;
     let resolveW!: (w: WaveformData) => void, resolveB!: (g: BeatGrid | null) => void;
+    let resolveT!: (t: { key: KeyResult | null; structure: StructureResult | null }) => void;
     const waveform = new Promise<WaveformData>((r) => (resolveW = r));
     const beats = new Promise<BeatGrid | null>((r) => (resolveB = r));
-    this.analysisWaiters.set(id, { waveform: resolveW, beats: resolveB });
+    const tonal = new Promise<{ key: KeyResult | null; structure: StructureResult | null }>((r) => (resolveT = r));
+    this.analysisWaiters.set(id, { waveform: resolveW, beats: resolveB, tonal: resolveT });
     const l = left.slice(), r = right.slice();
     this.analysis.postMessage({ id, left: l, right: r, sampleRate }, [l.buffer, r.buffer]);
-    return { waveform, beats };
+    return { waveform, beats, tonal };
   }
 
   /** Decodes a file and loads it into a deck. Resolves when the deck can play it. */
@@ -398,7 +412,7 @@ export class EngineClient {
           `(${audio.duration.toFixed(1)} s, ${audio.sourceSampleRate} Hz ${audio.sourceChannels}ch)`,
       );
       if (cached) {
-        this.patchDeck(deck, () => ({ waveform: cached.waveform, analyzing: false }));
+        this.patchDeck(deck, () => ({ waveform: cached.waveform, analyzing: false, key: cached.key ?? null, structure: cached.structure ?? null }));
         if (cached.grid) this.setBeatGrid(deck, cached.grid, cached.gridSource ?? 'auto');
         return;
       }
@@ -418,6 +432,14 @@ export class EngineClient {
       } else {
         this.log('warn', `deck ${'AB'[deck]}: no reliable beat found (tap the tempo or edit the grid)`);
       }
+      const tonal = await job!.tonal;
+      const c = this.cache.get(key);
+      if (c) this.cache.set(key, { ...c, key: tonal.key, structure: tonal.structure });
+      if (!current()) return;
+      this.patchDeck(deck, () => ({ key: tonal.key, structure: tonal.structure }));
+      if (tonal.key)
+        this.log('info', `deck ${'AB'[deck]}: key ${tonal.key.key.name} (${tonal.key.key.number}${tonal.key.key.letter}, ${Math.round(tonal.key.confidence * 100)} %)` +
+          (tonal.structure ? `, energy ${tonal.structure.energyLevel}/10, ${tonal.structure.sections.map((x) => x.label).join(' → ')}` : ''));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (current()) this.patchDeck(deck, () => ({ loading: null, error: `could not load ${file.name}: ${message}` }));
@@ -560,8 +582,11 @@ export class EngineClient {
       hotCues: t.hotCues,
       loopActive: t.loopActive,
       confidence: info.grid?.confidence ?? (t.gridBpm > 0 ? 0.6 : 0),
-      key: info.meta?.tagKey ?? null,
+      key: info.key && info.key.confidence >= 0.3 ? info.key.key.name : info.meta?.tagKey ?? null,
+      keySource: info.key && info.key.confidence >= 0.3 ? 'detected' : info.meta?.tagKey ? 'tag' : null,
       keyShift: t.keyShift,
+      energy: info.structure?.energyLevel,
+      sections: info.structure?.sections,
     };
   }
 
