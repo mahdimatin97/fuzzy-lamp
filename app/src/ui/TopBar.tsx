@@ -30,6 +30,7 @@ export function TopBar() {
         <Meter source={(t) => t.mixer.masterPeak} className="meter-top" label="Master output level" />
       </div>
 
+      <MasterBpm />
       <div className="topbar-group grow" />
 
       <label className="topbar-field">
@@ -81,5 +82,22 @@ export function TopBar() {
         ⚙
       </button>
     </header>
+  );
+}
+
+/** Master BPM: the sync leader, otherwise the playing deck the crossfader favours. */
+function MasterBpm() {
+  const t = useStore(engine.store, (s) => s.telemetry);
+  const decks = t.decks.map((d, i) => ({ d, i })).filter(({ d }) => d.loaded && d.gridBpm > 0);
+  const leader = decks.find(({ d }) => d.syncLeader);
+  const playing = decks.filter(({ d }) => d.playing);
+  const onAir = playing.sort((a, b) => (t.mixer.crossfader <= 0 ? a.i - b.i : b.i - a.i))[0];
+  const m = leader ?? onAir ?? decks[0];
+  return (
+    <div className="master-bpm" title="Master tempo: the sync leader, or the playing deck the crossfader favours">
+      <span>MASTER</span>
+      <b>{m ? (m.d.gridBpm * m.d.rate).toFixed(1) : '—'}</b>
+      <span>BPM{m ? ` · ${'AB'[m.i]}` : ''}</span>
+    </div>
   );
 }

@@ -4,7 +4,7 @@ Professional DJ mixing software with a real-time C++ audio engine — two indepe
 with real time-stretching (tempo without pitch) and pitch-shifting (key without tempo), a
 central mixer, and (from Phase 5) an AI Smart Transition engine that drives the same mixer.
 
-**Current status: Phase 3 complete** — architecture, audio engine, two fully working decks,
+**Current status: Phase 4 complete** — architecture, audio engine, two fully working decks,
 full DJ mixer with headphone cue and an automation scheduler, professional UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
 design, pipeline, engine choice, roadmap and risks, [docs/TESTING.md](docs/TESTING.md) for
 the acceptance-test status and [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for what is not
@@ -30,6 +30,10 @@ there yet.
   assign; crossfader with SMOOTH/LINEAR/SHARP curves; master level, look-ahead safety limiter
   (−0.3 dBFS), LIM/OVER lamps; headphones LEVEL and CUE/MASTER blend, routed as split cue or to
   outputs 3-4 of a multichannel interface.
+* **Beat grid & Sync**: automatic BPM, beat grid and downbeat analysis on load (with
+  confidence), grid editing (shift, ½×/2×, DOWNBEAT), beat and bar lines on the waveform,
+  bar.beat counter, **SYNC** (tempo + beat-phase lock, the first synced deck leads),
+  **Q**uantize, auto beat loops ½–16, beat jump ±4/±16, master BPM in the top bar.
 * **Automation scheduler** (for the AI transitions): sample-accurate parameter ramps inside
   the audio thread; touching a control takes it over. Automated controls glow purple.
 * **System**: output-device selection, 44.1/48 kHz, latency, DSP load, status,
@@ -71,8 +75,8 @@ automatically by `dev`/`build`) to regenerate the TypeScript protocol.
 ## Tests
 
 ```bash
-./engine/build/hdj_tests engine/build/test-output   # 127 measured checks on rendered audio
-cd app && npm test                                  # WASM integration tests
+./engine/build/hdj_tests engine/build/test-output   # 147 measured checks on rendered audio
+cd app && npm test                                  # WASM integration + beat-analysis tests
 cd app && npm run build && npm run e2e              # real browser end-to-end
 ```
 

@@ -4,8 +4,8 @@ Three layers, all runnable headless (no sound card needed):
 
 | Layer | Command | What it proves |
 |---|---|---|
-| Native engine acceptance tests (127 checks) | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
-| WASM integration tests | `cd app && npm test` | The exact `hdj-engine.wasm` shipped to the browser, driven through the same `WasmEngine`/`TrackUpload` code as the AudioWorklet, in 128-frame quanta. |
+| Native engine acceptance tests (147 checks) | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
+| WASM + analysis tests | `cd app && npm test` | The exact `hdj-engine.wasm` shipped to the browser, driven through the same `WasmEngine`/`TrackUpload` code as the AudioWorklet, in 128-frame quanta. |
 | Browser end-to-end | `cd app && npm run build && npm run e2e` | Real Chromium + AudioWorklet: power on, import files through the UI, load decks, press PLAY/CUE/hot cue/loop/CUT buttons, move faders; asserts on live engine telemetry; saves screenshots to `app/tests/e2e/out/`. Needs Playwright (`npm i -D playwright` if not installed globally). |
 
 Offline mixing of your own files: `./engine/build/hdj_render A.wav B.wav mix.wav --b-start 10
@@ -18,12 +18,12 @@ Offline mixing of your own files: `./engine/build/hdj_render A.wav B.wav mix.wav
 | 1 | Two songs simultaneously | ✅ Phase 1 | native `testTwoDecksSimultaneous`, wasm test 1, e2e "TEST 1" |
 | 2 | Deck B BPM change without pitch change | ✅ Phase 1 | native `testTempoWithoutPitch` (0.92/1.08/1.25×: 440 Hz ± 1 Hz, duration exact), wasm test 2, e2e |
 | 3 | Deck B key change without tempo change | ✅ Phase 1 | native `testKeyWithoutTempo` (−5…+12 st within 10 cents, position exact), wasm test 2, e2e |
-| 4 | Sync BPM + beat phase | ⏳ Phase 4 | needs beat tracking; position tracking it relies on is already verified (≤ 4 ms) |
+| 4 | Sync BPM + beat phase | ✅ Phase 4 | native `testSyncTempoAndPhase`: B (128) synced to A (124), A measured on master and B on the headphone bus — B's beats land within 3 ms of A's, and stay locked after the leader changes tempo; double-time sync; browser e2e: SYNC button, tempo 124/128, phase error < 2 % of a beat |
 | 5 | Crossfader blend in real time | ✅ Phase 1 | native `testCrossfader` (isolation > 60 dB at the ends, constant power ±1 dB, click-free), e2e |
 | 6 | Bass swap transition | ✅ engine (Phase 2) · AI-triggered in Phase 5 | native `testBassSwapAutomation`: EQ-low swap scheduled on the automation clock + S-curve crossfade; only A's bass before, only B's after, never both at full level in any 50 ms window |
 | 7 | Smart Switch automatic transition | ⏳ Phase 5 | |
 | 8 | Switch Manual/AI without interrupting playback | ⏳ Phase 5 | architecture guarantees it (same engine, only the command source changes) |
-| 9 | Analyse BPM and key of several files | ⏳ Phase 4/6 | |
+| 9 | Analyse BPM and key of several files | ◐ BPM ✅ (Phase 4) · key ⏳ Phase 6 | `app/tests/beats.test.ts`: 7 tracks (house 124, techno 132 + noise, hip-hop 90, DnB 174, 100 with intro, 122.5, 48 kHz 126): BPM exact, grid < 10 ms, downbeats; noise/pads give low confidence; e2e: 124 and 128 BPM detected in the app |
 | 10 | Output is real mixed audio | ✅ Phase 1 | all native tests analyse rendered PCM; `hdj_render` writes the mix to WAV; e2e reads post-limiter master peaks from the engine |
 
 Additional Phase 1 checks: bit-exact playback at 1.0×, vinyl mode, tempo+key independence,
@@ -49,3 +49,7 @@ target BPM, a real mouse scratch on the jog wheel and switching quality in setti
 Investigation notes: Signalsmith's `presetCheaper` (2.5× overlap), and any block size that is
 not exactly 4× the interval, produced small discontinuities after `outputSeek`; the Eco preset
 therefore uses 80 ms blocks with exactly 4× overlap (measured −27 % CPU vs High).
+
+Phase 4 checks: sync tempo/phase/leader change/unsync, sync-on-play with 87↔174 double time,
+quantized hot cue snapping and phase-preserving jumps, beat loops (exact length, start on a
+beat, ½ beat), beat jump, quantized loop in/out.

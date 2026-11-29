@@ -102,6 +102,7 @@ export function Deck({ deck }: { deck: number }) {
         </div>
       )}
       <OverviewWaveform deck={deck} />
+      <GridBar deck={deck} />
 
       <div className="deck-body">
         <div className="deck-left">
@@ -123,7 +124,23 @@ export function Deck({ deck }: { deck: number }) {
             <PadButton className={`btn-play ${t.playing ? 'is-playing' : ''}`} disabled={!t.loaded} onPress={() => engine.togglePlay(deck)} title="Play / Pause">
               {t.playing ? '❚❚' : '▶'}
             </PadButton>
+            <div className="sync-col">
+              <button
+                type="button"
+                className={`btn-sync ${t.synced ? 'is-on' : ''} ${t.syncLeader ? 'is-leader' : ''}`}
+                disabled={!t.loaded || !t.gridBpm}
+                onClick={() => actions.setSync(deck, !t.synced)}
+                aria-pressed={t.synced}
+                title={t.gridBpm ? 'SYNC: follow the other deck\'s tempo and beat phase' : 'Needs a beat grid'}
+              >
+                {t.syncLeader ? 'LEADER' : 'SYNC'}
+              </button>
+              <button type="button" className={`btn-q ${t.quantize ? 'is-on' : ''}`} disabled={!t.gridBpm} onClick={() => actions.setQuantize(deck, !t.quantize)} aria-pressed={t.quantize} title="Quantize: cues, loops and jumps snap to the beat grid">
+                Q
+              </button>
+            </div>
           </div>
+          <BeatCounter beats={t.beats} hasGrid={t.gridBpm > 0} synced={t.synced} phaseError={t.phaseError} />
         </div>
 
         <div className="deck-tempo">
@@ -201,7 +218,21 @@ export function Deck({ deck }: { deck: number }) {
         </PadButton>
         <PadButton disabled={!(t.loopEnd > t.loopStart && t.loopStart >= 0)} onPress={() => engine.scaleLoop(deck, 0.5)}>½</PadButton>
         <PadButton disabled={!(t.loopEnd > t.loopStart && t.loopStart >= 0)} onPress={() => engine.scaleLoop(deck, 2)}>×2</PadButton>
-        <div className="loop-len">{t.loopEnd > t.loopStart && t.loopStart >= 0 ? `${(t.loopEnd - t.loopStart).toFixed(3)} s` : 'LOOP'}</div>
+        <div className="loop-len">{t.loopEnd > t.loopStart && t.loopStart >= 0 ? (t.gridBpm ? `${((t.loopEnd - t.loopStart) * t.gridBpm / 60).toFixed(2).replace(/\.?0+$/, '')} beats` : `${(t.loopEnd - t.loopStart).toFixed(3)} s`) : 'LOOP'}</div>
+      </div>
+      <div className="beatloops" role="group" aria-label="beat loops and beat jump">
+        <PadButton disabled={!t.gridBpm} onPress={() => engine.beatJump(deck, -16)} title="Beat jump −16 beats">◀◀16</PadButton>
+        <PadButton disabled={!t.gridBpm} onPress={() => engine.beatJump(deck, -4)} title="Beat jump −4 beats">◀4</PadButton>
+        {[0.5, 1, 2, 4, 8, 16].map((b) => {
+          const len = t.loopActive && t.gridBpm ? ((t.loopEnd - t.loopStart) * t.gridBpm) / 60 : 0;
+          return (
+            <PadButton key={b} className="beatloop" active={t.loopActive && Math.abs(len - b) < 0.01} disabled={!t.gridBpm} onPress={() => (t.loopActive && Math.abs(len - b) < 0.01 ? engine.loopExit(deck) : engine.loopBeats(deck, b))} title={`Auto loop ${b} beat${b === 1 ? '' : 's'}`}>
+              {b === 0.5 ? '½' : b}
+            </PadButton>
+          );
+        })}
+        <PadButton disabled={!t.gridBpm} onPress={() => engine.beatJump(deck, 4)} title="Beat jump +4 beats">4▶</PadButton>
+        <PadButton disabled={!t.gridBpm} onPress={() => engine.beatJump(deck, 16)} title="Beat jump +16 beats">16▶▶</PadButton>
       </div>
     </section>
   );
@@ -297,6 +328,55 @@ function BpmBox({ deck, trackBpm, source, tempoPct, loaded }: { deck: number; tr
           {bpm ? bpm.toFixed(1) : '—'}
         </button>
       )}
+    </div>
+  );
+}
+
+/** Bar.beat counter (e.g. 17.3) with a phase-offset indicator while synced. */
+function BeatCounter({ beats, hasGrid, synced, phaseError }: { beats: number; hasGrid: boolean; synced: boolean; phaseError: number }) {
+  if (!hasGrid) return <div className="beat-counter muted">NO GRID</div>;
+  const b = Math.floor(beats + 1e-6);
+  const bar = Math.floor(b / 4) + 1;
+  const inBar = ((b % 4) + 4) % 4;
+  return (
+    <div className="beat-counter" aria-label={`bar ${bar} beat ${inBar + 1}`}>
+      <span className="bc-bar">{bar}.{inBar + 1}</span>
+      <span className="bc-dots">
+        {[0, 1, 2, 3].map((i) => (
+          <i key={i} className={i === inBar ? 'is-on' : ''} />
+        ))}
+      </span>
+      {synced && (
+        <span className="bc-phase" title={`phase error ${(phaseError * 100).toFixed(1)} % of a beat`}>
+          <i style={{ left: `${50 + Math.max(-50, Math.min(50, phaseError * 100))}%` }} />
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Beat-grid status and editing tools. */
+function GridBar({ deck }: { deck: number }) {
+  const info = useStore(engine.store, (s) => s.decks[deck]);
+  const g = info.grid;
+  return (
+    <div className="gridbar" role="group" aria-label={`Deck ${'AB'[deck]} beat grid`}>
+      <span className="grid-label">GRID</span>
+      {info.analyzing && !g ? (
+        <span className="grid-info muted">analysing beats…</span>
+      ) : g ? (
+        <span className="grid-info">
+          {g.bpm.toFixed(2)} BPM · {info.gridSource?.toUpperCase()}
+          {info.gridSource === 'auto' && <span className={`conf ${g.confidence < 0.5 ? 'low' : ''}`}> {Math.round(g.confidence * 100)}%</span>}
+        </span>
+      ) : (
+        <span className="grid-info muted">{info.meta ? 'none — tap tempo' : '—'}</span>
+      )}
+      <button type="button" className="chip" disabled={!g} onClick={() => actions.gridShift(deck, -0.005)} title="Move grid 5 ms earlier">◂</button>
+      <button type="button" className="chip" disabled={!g} onClick={() => actions.gridShift(deck, 0.005)} title="Move grid 5 ms later">▸</button>
+      <button type="button" className="chip" disabled={!g} onClick={() => actions.gridScale(deck, 0.5)} title="Half BPM">½×</button>
+      <button type="button" className="chip" disabled={!g} onClick={() => actions.gridScale(deck, 2)} title="Double BPM">2×</button>
+      <button type="button" className="chip" disabled={!g} onClick={() => actions.setDownbeatHere(deck)} title="Make the beat at the playhead the first beat of a bar">DOWNBEAT</button>
     </div>
   );
 }

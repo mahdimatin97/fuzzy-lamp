@@ -11,6 +11,7 @@
 #include "Track.h"
 #include "Voices.h"
 
+#include <algorithm>
 #include <memory>
 
 namespace hdj {
@@ -80,6 +81,25 @@ public:
     int stretchQuality() const { return stretchQuality_; }
     double stretchLatencySeconds() const;
 
+    // --- beat grid (constant tempo): bpm <= 0 clears it
+    void setBeatGrid(double bpm, double firstBeatSeconds);
+    bool hasBeatGrid() const { return gridBpm_ > 0 && track_ != nullptr; }
+    double gridBpm() const { return gridBpm_; }
+    double gridFirstBeatSeconds() const { return gridFirst_ / sampleRate_; }
+    double beatLengthFrames() const { return gridBpm_ > 0 ? 60.0 * sampleRate_ / gridBpm_ : 0.0; }
+    double beatsAt(double frame) const { return (frame - gridFirst_) / beatLengthFrames(); }
+    double heardBeats() const { return hasBeatGrid() ? beatsAt(heardPosition()) : 0.0; }
+    // --- quantize: cue / hot cue / loop points snap to beats; hot-cue jumps keep the beat phase
+    void setQuantize(bool on) { quantize_ = on; }
+    bool quantize() const { return quantize_; }
+    void loopBeats(double beats);  // auto loop of `beats` starting at the current beat
+    void beatJump(double beats);   // jump +/- beats keeping the phase (moves an active loop too)
+    // --- sync support (driven by Engine)
+    void setSyncTempo(double ratio) { tempoTarget_ = std::clamp(ratio, 0.5, 2.0); }
+    void setSyncBend(double b) { syncBend_ = b; }
+    double syncBend() const { return syncBend_; }
+    void phaseJump(double beats);  // seamless jump by a fraction of a beat (phase alignment)
+
     // Renders and ADDS n (<= kMaxBlock) frames into outL/outR.
     void process(float *outL, float *outR, int n);
 
@@ -99,6 +119,7 @@ private:
     void onLoopChanged();
     void stopNow(Frames parkAt);
     void maintainStretchQuality();
+    Frames quantizeFrame(Frames f) const;  // nearest beat when quantize is on and a grid exists
     void renderChunk(float *outL, float *outR, int n);
     Frames secondsToFrames(double s) const;
     Frames clampFrame(Frames f) const;
@@ -135,6 +156,11 @@ private:
     bool scratching_ = false, scratchWasPlaying_ = false;
     double scratchRate_ = 0.0;
     int stretchQuality_ = 0;
+
+    // Beat grid / sync
+    double gridBpm_ = 0.0, gridFirst_ = 0.0;  // first beat in frames
+    bool quantize_ = false;
+    double syncBend_ = 0.0;
 
     float gainCur_[kMaxBlock];
     float gainOld_[kMaxBlock];

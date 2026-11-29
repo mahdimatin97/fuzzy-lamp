@@ -59,7 +59,8 @@ void hdj_deck_load(void *engine, int deck, void *track) {
 
 void hdj_deck_command(void *engine, int deck, int cmd, double a, double b, double c) {
     if (!validDeck(deck)) return;
-    Deck &d = host(engine)->engine.deck(deck);
+    Engine &e = host(engine)->engine;
+    Deck &d = e.deck(deck);
     switch (DeckCommand(cmd)) {
         case DeckCommand::Play: d.play(); break;
         case DeckCommand::Pause: d.pause(); break;
@@ -85,12 +86,18 @@ void hdj_deck_command(void *engine, int deck, int cmd, double a, double b, doubl
         case DeckCommand::ScratchRate: d.scratchRate(a); break;
         case DeckCommand::ScratchEnd: d.scratchEnd(); break;
         case DeckCommand::SetStretchQuality: d.setStretchQuality(int(a)); break;
+        case DeckCommand::SetBeatGrid: d.setBeatGrid(a, b); break;
+        case DeckCommand::SetQuantize: d.setQuantize(a != 0.0); break;
+        case DeckCommand::SetSync: e.setSync(deck, a != 0.0); break;
+        case DeckCommand::LoopBeats: d.loopBeats(a); break;
+        case DeckCommand::BeatJump: d.beatJump(a); break;
     }
 }
 
 double hdj_deck_query(void *engine, int deck, int what, int index) {
     if (!validDeck(deck)) return 0.0;
-    Deck &d = host(engine)->engine.deck(deck);
+    Engine &e = host(engine)->engine;
+    Deck &d = e.deck(deck);
     switch (DeckQuery(what)) {
         case DeckQuery::Loaded: return d.loaded();
         case DeckQuery::Playing: return d.playing();
@@ -110,6 +117,13 @@ double hdj_deck_query(void *engine, int deck, int what, int index) {
         case DeckQuery::Scratching: return d.scratching();
         case DeckQuery::StretchQuality: return d.stretchQuality();
         case DeckQuery::StretchLatency: return d.stretchLatencySeconds();
+        case DeckQuery::GridBpm: return d.hasBeatGrid() ? d.gridBpm() : 0.0;
+        case DeckQuery::FirstBeat: return d.gridFirstBeatSeconds();
+        case DeckQuery::Quantize: return d.quantize();
+        case DeckQuery::Synced: return e.synced(deck);
+        case DeckQuery::Beats: return d.heardBeats();
+        case DeckQuery::SyncLeader: return e.isLeader(deck);
+        case DeckQuery::PhaseError: return e.phaseError(deck);
     }
     return 0.0;
 }

@@ -90,6 +90,34 @@ try {
   check(Math.max(...t.mixer.channelPeak[0]) > 0.1 && Math.max(...t.mixer.channelPeak[1]) > 0.1, 'both channels carry signal');
   check(Math.max(...t.mixer.masterPeak) > 0.1, `master output carries the mix (peak ${Math.max(...t.mixer.masterPeak).toFixed(2)})`);
 
+  // ---- Phase 4: automatic BPM / beat grid, SYNC, quantize, beat loop
+  await page.waitForFunction(() => window.hdj.store.get().telemetry.decks.every((d) => d.gridBpm > 0), null, { timeout: 30000 });
+  t = await tel();
+  check(Math.abs(t.decks[0].gridBpm - 124) < 0.05 && Math.abs(t.decks[1].gridBpm - 128) < 0.05, `auto BPM: A ${t.decks[0].gridBpm}, B ${t.decks[1].gridBpm}`);
+  const gridText = await page.locator('section.deck[data-deck=A] .grid-info').textContent();
+  check(/124\.00 BPM · AUTO/.test(gridText), `grid shown: "${gridText.trim()}"`);
+  await page.locator('section.deck[data-deck=B] .btn-sync').click();
+  await page.waitForTimeout(2500);
+  t = await tel();
+  check(t.decks[1].synced && t.decks[0].syncLeader, 'B synced to leader A');
+  check(Math.abs(t.decks[1].tempo - 124 / 128) < 1e-4, `TEST 4: B tempo matched (${(100 * (t.decks[1].tempo - 1)).toFixed(3)}%)`);
+  const fa = t.decks[0].beats - Math.floor(t.decks[0].beats), fb = t.decks[1].beats - Math.floor(t.decks[1].beats);
+  let dphase = Math.abs(fa - fb); dphase = Math.min(dphase, 1 - dphase);
+  check(Math.abs(t.decks[1].phaseError) < 0.02 && dphase < 0.05, `TEST 4: beat phase aligned (error ${(t.decks[1].phaseError * 100).toFixed(2)} % of a beat)`);
+  const masterBpm = await page.locator('.master-bpm b').textContent();
+  check(masterBpm === '124.0', `master BPM ${masterBpm}`);
+  await page.locator('section.deck[data-deck=B] .btn-sync').click();
+  await page.locator('section.deck[data-deck=B]').getByRole('button', { name: 'TEMPO 0' }).click();
+  await page.locator('section.deck[data-deck=A] .btn-q').click();
+  await page.locator('section.deck[data-deck=A] .beatloop', { hasText: /^4$/ }).click();
+  await page.waitForTimeout(300);
+  t = await tel();
+  const loopBeats = ((t.decks[0].loopEnd - t.decks[0].loopStart) * 124) / 60;
+  check(t.decks[0].quantize && t.decks[0].loopActive && Math.abs(loopBeats - 4) < 0.001, `quantize on, 4-beat auto loop (${loopBeats.toFixed(3)} beats)`);
+  await page.locator('section.deck[data-deck=A] .beatloop', { hasText: /^4$/ }).click(); // exit
+  await page.locator('section.deck[data-deck=A] .btn-q').click();
+  await page.screenshot({ path: join(out, '3-sync.png') });
+
   // TEST 2: tempo fader on deck B (+3.2% via keyboard on the fader)
   const tempoB = page.getByRole('slider', { name: 'Deck B tempo' });
   await tempoB.focus();

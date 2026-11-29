@@ -168,6 +168,13 @@ export class WasmEngine {
       scratching: q(DeckQuery.Scratching) !== 0,
       stretchQuality: q(DeckQuery.StretchQuality) === 1 ? 1 : 0,
       stretchLatency: q(DeckQuery.StretchLatency),
+      gridBpm: q(DeckQuery.GridBpm),
+      firstBeat: q(DeckQuery.FirstBeat),
+      quantize: q(DeckQuery.Quantize) !== 0,
+      synced: q(DeckQuery.Synced) !== 0,
+      beats: q(DeckQuery.Beats),
+      syncLeader: q(DeckQuery.SyncLeader) !== 0,
+      phaseError: q(DeckQuery.PhaseError),
     };
   }
 

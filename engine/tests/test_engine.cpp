@@ -644,6 +644,148 @@ void testWideTempoRange() {  // ±50 % fader range: 60–200 BPM territory
     }
 }
 
+// ============================================================================ Phase 4: grid & sync
+
+// Click track: short burst at `hz` on every beat of a `bpm` grid starting at `first`.
+std::unique_ptr<Track> clickTrack(double bpm, double first, double hz, double seconds = 40) {
+    return makeTrack(SR, seconds, [=](double t, int) {
+        const double beat = 60.0 / bpm;
+        if (t < first) return 0.0f;
+        const double ph = std::fmod(t - first, beat);
+        return ph < 0.004 ? float(0.8 * std::sin(2 * M_PI * hz * ph)) : 0.0f;
+    });
+}
+
+std::vector<double> onsets(const std::vector<float> &x, double thresh = 0.1) {
+    std::vector<double> r;
+    for (size_t i = 1; i < x.size(); ++i)
+        if (std::fabs(x[i]) > thresh) {
+            r.push_back(double(i) / SR);
+            i += size_t(0.1 * SR);
+        }
+    return r;
+}
+
+// Worst distance (s) from each onset in `a` to the nearest onset in `b`.
+double alignment(const std::vector<double> &a, const std::vector<double> &b) {
+    double worst = 0;
+    for (double t : a) {
+        double best = 1e9;
+        for (double u : b) best = std::min(best, std::fabs(t - u));
+        worst = std::max(worst, best);
+    }
+    return worst;
+}
+
+void testSyncTempoAndPhase() {  // ACCEPTANCE TEST 4
+    Engine e(SR);
+    e.deck(0).load(clickTrack(124, 0.100, 1000));
+    e.deck(1).load(clickTrack(128, 0.350, 3000));
+    e.deck(0).setBeatGrid(124, 0.100);
+    e.deck(1).setBeatGrid(128, 0.350);
+    // A -> master only, B -> headphones only, so each deck's audio can be measured separately.
+    e.mixer().setCrossfader(-1);
+    e.setMixerParam(11, 1, 1, true);  // CUE B
+    e.setMixerParam(15, 0, 0, true);  // phones = cue
+    e.deck(0).seekSeconds(3.0);
+    e.deck(1).seekSeconds(7.77);      // arbitrary phase
+    e.deck(0).play();
+    e.deck(1).play();
+    render4(e, 1.0);
+    CHECK(std::fabs(e.phaseError(1)) < 1e-9, "not synced yet: no correction");
+    e.setSync(1, true);
+    render4(e, 0.5);
+    CHECK(std::fabs(e.deck(1).tempoRatio() - 124.0 / 128.0) < 1e-6, "SYNC matches tempo: B at %.4f (124/128 = %.4f)", e.deck(1).tempoRatio(), 124.0 / 128);
+    CHECK(e.isLeader(0) && e.leaderOf(1) == 0, "deck A leads, B follows");
+    Render4 r = render4(e, 6.0);
+    save("p4_sync_master_A", r.master);
+    save("p4_sync_phones_B", r.phones);
+    const auto a = onsets(r.master.l), b = onsets(r.phones.l);
+    CHECK(a.size() > 8 && b.size() > 8, "clicks found (%zu / %zu)", a.size(), b.size());
+    const double worst = alignment(b, a);
+    CHECK(worst < 0.003, "B's beats land on A's beats within 3 ms (worst %.2f ms)", worst * 1000);
+    CHECK(std::fabs(e.phaseError(1)) < 0.01, "reported phase error %.4f beats", e.phaseError(1));
+
+    // Leader tempo change: follower stays locked.
+    e.deck(0).setTempoRatio(1.04);
+    render4(e, 3.0);
+    Render4 r2 = render4(e, 4.0);
+    CHECK(std::fabs(e.deck(1).tempoRatio() - 124.0 * 1.04 / 128.0) < 1e-6, "follower tracks leader tempo change");
+    const double worst2 = alignment(onsets(r2.phones.l), onsets(r2.master.l));
+    CHECK(worst2 < 0.004, "still phase-locked after leader tempo change (worst %.2f ms)", worst2 * 1000);
+    CHECK(e.deck(1).activeVoice() == VoiceKind::Stretch, "follower keeps its pitch (key lock / stretch)");
+
+    // Un-sync keeps the matched tempo and removes corrections.
+    e.setSync(1, false);
+    render4(e, 0.2);
+    CHECK(e.deck(1).syncBend() == 0.0 && std::fabs(e.deck(1).tempoRatio() - 124.0 * 1.04 / 128.0) < 1e-6, "sync off keeps the tempo, no more corrections");
+}
+
+void testSyncOnPlayAndOctave() {
+    Engine e(SR);
+    e.deck(0).load(clickTrack(87, 0.0, 1000));
+    e.deck(1).load(clickTrack(174, 0.21, 3000));
+    e.deck(0).setBeatGrid(87, 0.0);
+    e.deck(1).setBeatGrid(174, 0.21);
+    e.mixer().setCrossfader(-1);
+    e.setMixerParam(11, 1, 1, true);
+    e.setMixerParam(15, 0, 0, true);
+    e.deck(0).play();
+    render4(e, 2.0);
+    e.setSync(1, true);  // B stopped while syncing: aligns the moment it starts
+    e.deck(1).seekSeconds(5.123);
+    e.deck(1).play();
+    render4(e, 0.5);
+    CHECK(std::fabs(e.deck(1).tempoRatio() - 1.0) < 1e-6, "174 BPM syncs to 87 BPM as double time (tempo %.4f)", e.deck(1).tempoRatio());
+    Render4 r = render4(e, 4.0);
+    // every A click (87) must coincide with a B click (174)
+    const double worst = alignment(onsets(r.master.l), onsets(r.phones.l));
+    CHECK(worst < 0.003, "double-time beats aligned on play (worst %.2f ms)", worst * 1000);
+}
+
+void testQuantizeAndBeatLoops() {
+    Engine e(SR);
+    const double bpm = 120, first = 0.25, beat = 0.5;
+    e.deck(0).load(clickTrack(bpm, first, 1000));
+    Deck &d = e.deck(0);
+    d.setBeatGrid(bpm, first);
+    d.setQuantize(true);
+    d.seekSeconds(3.13);  // between beats 5 (2.75) and 6 (3.25)
+    d.hotCue(0);
+    CHECK(std::fabs(d.hotCueSeconds(0) - 3.25) < 1e-4, "quantized hot cue snaps to the nearest beat (%.4f)", d.hotCueSeconds(0));
+    d.seekSeconds(10.0);
+    d.play();
+    render(e, 0.3);  // now 0.3 s = 0.6 beat past beat at 10.25 -> offset +0.05 s past beat 10.25
+    const double offsetBefore = std::fmod(d.positionSeconds() - first, beat);
+    d.hotCue(0);
+    render(e, 0.05);
+    const double offsetAfter = std::fmod(d.positionSeconds() - first, beat);
+    CHECK(std::fabs(offsetAfter - std::fmod(offsetBefore + 0.05, beat)) < 0.003, "quantized hot-cue jump keeps the beat phase (%.4f -> %.4f)", offsetBefore, offsetAfter);
+    // auto loop of 4 beats from the current beat
+    d.loopBeats(4);
+    const double ls = d.loopStartSeconds(), le = d.loopEndSeconds();
+    CHECK(std::fabs(std::fmod(ls - first, beat)) < 1e-4 || std::fabs(std::fmod(ls - first, beat) - beat) < 1e-4, "loop starts on a beat (%.4f)", ls);
+    CHECK(std::fabs((le - ls) - 4 * beat) < 1e-4, "4-beat loop is exactly 2.000 s (%.4f)", le - ls);
+    render(e, 5.0);
+    CHECK(d.positionSeconds() >= ls - 1e-3 && d.positionSeconds() < le + 1e-3, "playing inside the beat loop");
+    d.loopBeats(0.5);
+    CHECK(std::fabs((d.loopEndSeconds() - d.loopStartSeconds()) - 0.25) < 1e-4, "1/2-beat loop");
+    d.loopExit();
+    render(e, 0.1);
+    const double p0 = d.positionSeconds();
+    d.beatJump(8);
+    render(e, 0.05);
+    CHECK(std::fabs(d.positionSeconds() - p0 - 4.0 - 0.05) < 0.004, "beat jump +8 beats = +4 s (%.4f)", d.positionSeconds() - p0);
+    // quantized loop in/out
+    d.seekSeconds(20.1);
+    render(e, 0.1);
+    d.loopIn();
+    render(e, 1.0);
+    d.loopOut();
+    CHECK(std::fabs(std::fmod(d.loopStartSeconds() - first, beat)) < 1e-4 && std::fabs(std::fmod(d.loopEndSeconds() - first, beat)) < 1e-4,
+          "quantized loop in/out land on beats (%.4f-%.4f)", d.loopStartSeconds(), d.loopEndSeconds());
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -678,6 +820,9 @@ int main(int argc, char **argv) {
         {"P3: scratch from key lock and back", testScratchFromKeyLock},
         {"P3: key-lock quality switch", testStretchQualitySwitch},
         {"P3: wide tempo range", testWideTempoRange},
+        {"TEST 4: SYNC tempo + beat phase", testSyncTempoAndPhase},
+        {"P4: sync on play, double-time", testSyncOnPlayAndOctave},
+        {"P4: quantize, beat loops, beat jump", testQuantizeAndBeatLoops},
     };
     for (auto &t : tests) {
         const int before = failures();

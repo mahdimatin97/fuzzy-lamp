@@ -31,8 +31,25 @@ public:
 
     uint64_t framesProcessed() const { return framesProcessed_; }
 
+    // --- Sync: a synced deck follows the other deck's tempo and beat phase.
+    // When both decks are synced, the one synced first is the leader.
+    void setSync(int deck, bool on);
+    bool synced(int deck) const { return sync_[deck]; }
+    bool isLeader(int deck) const;
+    int leaderOf(int deck) const;  // -1 when the deck has no leader to follow
+    // Follower beat phase error in beats (-0.5..0.5), or 0 when not measurable.
+    double phaseError(int deck) const { return phaseError_[deck]; }
+
 private:
+    void updateSync(int frames);
+
     double sampleRate_;
+    bool sync_[kNumDecks] = {};
+    uint64_t syncOrder_[kNumDecks] = {};
+    uint64_t syncCounter_ = 0;
+    bool needsSnap_[kNumDecks] = {};
+    bool wasPlaying_[kNumDecks] = {};
+    double phaseError_[kNumDecks] = {};
     Deck decks_[kNumDecks];
     Mixer mixer_;
     Automation automation_;

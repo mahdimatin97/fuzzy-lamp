@@ -2,6 +2,7 @@
 #include "hdj/Protocol.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace hdj {
@@ -76,10 +77,98 @@ void Engine::setMixerParam(int id, int channel, float value, bool manual) {
     }
 }
 
+// ------------------------------------------------------------------ sync
+
+void Engine::setSync(int deck, bool on) {
+    if (deck < 0 || deck >= kNumDecks) return;
+    if (on && !sync_[deck]) {
+        syncOrder_[deck] = ++syncCounter_;
+        needsSnap_[deck] = true;
+    }
+    sync_[deck] = on;
+    if (!on) {
+        decks_[deck].setSyncBend(0.0);
+        phaseError_[deck] = 0.0;
+    }
+}
+
+int Engine::leaderOf(int deck) const {
+    if (!sync_[deck]) return -1;
+    for (int o = 0; o < kNumDecks; ++o) {
+        if (o == deck) continue;
+        // a synced deck that engaged later follows us, not the other way round
+        if (sync_[o] && syncOrder_[o] > syncOrder_[deck]) continue;
+        if (decks_[o].hasBeatGrid()) return o;
+    }
+    return -1;
+}
+
+bool Engine::isLeader(int deck) const {
+    for (int o = 0; o < kNumDecks; ++o)
+        if (o != deck && leaderOf(o) == deck) return true;
+    return false;
+}
+
+void Engine::updateSync(int frames) {
+    constexpr double kTau = 0.75;       // seconds to pull a phase error in
+    constexpr double kMaxCorr = 0.02;   // at most ±2 % rate correction
+    for (int d = 0; d < kNumDecks; ++d) {
+        Deck &f = decks_[d];
+        const bool playingNow = f.playing();
+        if (playingNow && !wasPlaying_[d]) needsSnap_[d] = true;  // (re)started: align at once
+        wasPlaying_[d] = playingNow;
+
+        const int li = leaderOf(d);
+        if (li < 0 || !f.hasBeatGrid()) {
+            f.setSyncBend(0.0);
+            phaseError_[d] = 0.0;
+            continue;
+        }
+        Deck &l = decks_[li];
+        if (l.playing() && !wasPlaying_[li]) needsSnap_[d] = true;
+
+        // Tempo: match the leader's BPM; a factor of 2 is allowed (87 <-> 174).
+        const double leaderBpm = l.gridBpm() * l.tempoRatio();
+        double m = 1.0;
+        for (double cand : {0.5, 2.0})
+            if (std::fabs(std::log2(leaderBpm * cand / f.gridBpm())) < std::fabs(std::log2(leaderBpm * m / f.gridBpm()))) m = cand;
+        f.setSyncTempo(leaderBpm * m / f.gridBpm());
+
+        // Phase: compare beat fractions (leader beats scaled by m).
+        if (!(playingNow && l.playing())) {
+            f.setSyncBend(0.0);
+            phaseError_[d] = 0.0;
+            continue;
+        }
+        const double lb = l.heardBeats() * m, fb = f.heardBeats();
+        double err = (lb - std::floor(lb)) - (fb - std::floor(fb));
+        err -= std::round(err);  // -> [-0.5, 0.5]
+        phaseError_[d] = err;
+        if (needsSnap_[d]) {
+            needsSnap_[d] = false;
+            if (std::fabs(err) > 0.005) {
+                f.phaseJump(err);  // seamless crossfaded jump onto the leader's beat
+                f.setSyncBend(0.0);
+                continue;
+            }
+        }
+        // Continuous phase lock: proportional rate correction (beat seconds * err / tau).
+        const double beatSec = 60.0 / (f.gridBpm() * std::max(f.tempoRatio(), 0.01));
+        f.setSyncBend(std::clamp(err * beatSec / kTau, -kMaxCorr, kMaxCorr));
+    }
+    (void)frames;
+}
+
 void Engine::process(float *const *out, int numChannels, int frames) {
     int offset = 0;
     while (offset < frames) {
         int n = std::min(kMaxBlock, frames - offset);
+        if (sync_[0] || sync_[1]) {
+            n = std::min(n, 128);
+            updateSync(n);
+        } else {
+            for (int d = 0; d < kNumDecks; ++d) wasPlaying_[d] = decks_[d].playing();
+        }
         if (!automation_.empty()) {
             n = std::min(n, kAutomationResolution);
             automation_.evaluate(double(framesProcessed_), [this](int p, int c, float v) { setMixerParam(p, c, v, false); });

@@ -22,6 +22,13 @@ export interface DeckTelemetry {
   scratching: boolean;
   stretchQuality: 0 | 1; // 0 high, 1 eco
   stretchLatency: number; // seconds (compensated by the engine)
+  gridBpm: number; // 0 = no beat grid
+  firstBeat: number; // seconds of the first downbeat
+  quantize: boolean;
+  synced: boolean;
+  beats: number; // beats since the first downbeat at the heard position
+  syncLeader: boolean;
+  phaseError: number; // beats, when synced
 }
 
 export interface MixerTelemetry {
@@ -90,4 +97,11 @@ export const emptyDeck = (): DeckTelemetry => ({
   scratching: false,
   stretchQuality: 0,
   stretchLatency: 0,
+  gridBpm: 0,
+  firstBeat: 0,
+  quantize: false,
+  synced: false,
+  beats: 0,
+  syncLeader: false,
+  phaseError: 0,
 });

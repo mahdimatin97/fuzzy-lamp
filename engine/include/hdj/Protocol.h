@@ -6,7 +6,7 @@
 // drift from the C++ side. Format: X(Name, id) followed by an optional /* args */ comment.
 #pragma once
 
-#define HDJ_PROTOCOL_VERSION 3
+#define HDJ_PROTOCOL_VERSION 4
 
 // hdj_deck_command(engine, deck, cmd, a, b, c)
 #define HDJ_DECK_COMMANDS(X)                                                  \
@@ -33,7 +33,12 @@
     X(ScratchBegin, 21) /* jog touched in vinyl mode */                       \
     X(ScratchRate, 22)  /* a = signed platter rate (-4..4, 1 = normal speed) */ \
     X(ScratchEnd, 23)   /* jog released */                                    \
-    X(SetStretchQuality, 24) /* a = 0 high, 1 eco (less CPU) */
+    X(SetStretchQuality, 24) /* a = 0 high, 1 eco (less CPU) */               \
+    X(SetBeatGrid, 25)  /* a = bpm (<= 0 clears), b = first downbeat seconds */ \
+    X(SetQuantize, 26)  /* a = 0/1 */                                         \
+    X(SetSync, 27)      /* a = 0/1: follow the other deck's tempo and phase */ \
+    X(LoopBeats, 28)    /* a = beats (1/32 .. 64), auto loop from this beat */ \
+    X(BeatJump, 29)     /* a = beats (+/-), keeps the phase */
 
 // hdj_mixer_command(engine, cmd, channel, value)
 // Continuous parameters (marked [auto]) can also be automated with hdj_automation_add using
@@ -74,7 +79,14 @@
     X(CuePreviewing, 15)                                                      \
     X(Scratching, 16)                                                         \
     X(StretchQuality, 17)                                                     \
-    X(StretchLatency, 18) /* seconds of (compensated) stretcher latency */
+    X(StretchLatency, 18) /* seconds of (compensated) stretcher latency */  \
+    X(GridBpm, 19)      /* original track BPM of the grid (0 = none) */       \
+    X(FirstBeat, 20)    /* seconds of the first downbeat */                   \
+    X(Quantize, 21)                                                           \
+    X(Synced, 22)                                                             \
+    X(Beats, 23)        /* beats since the first downbeat at the heard position */ \
+    X(SyncLeader, 24)   /* 1 if another deck follows this one */              \
+    X(PhaseError, 25)   /* synced follower phase error in beats */
 
 // hdj_mixer_query(engine, what, channel)
 #define HDJ_MIXER_QUERIES(X)                                                  \

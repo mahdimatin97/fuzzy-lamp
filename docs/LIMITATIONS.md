@@ -1,11 +1,9 @@
-# Technical limitations (current: Phase 3)
+# Technical limitations (current: Phase 4)
 
 Honest list of what the software does **not** do yet, or does with known constraints.
 
 ## Not implemented yet (by phase)
 
-* **Phase 4** — automatic BPM detection, beat grid, Sync, beat loops, quantize. Until then the
-  track BPM comes from the file tag or from TAP tempo.
 * **Phase 5/6** — Smart DJ (AI) mode, Smart Switch, transitions, key detection, Camelot,
   energy and phrase analysis. No AI controls are shown in the UI until they work.
 * **Phase 7** — effects and stem separation.
@@ -13,6 +11,15 @@ Honest list of what the software does **not** do yet, or does with known constra
   imported in the current session only.
 
 ## Known constraints
+
+* **Beat grids are constant-tempo.** Live drummers, tempo changes or old recordings with
+  drifting tempo get a single average BPM (lower confidence); Sync then corrects drift
+  continuously with up to ±2 % rate correction. Dynamic grids are not implemented.
+* **Downbeat detection** uses low-frequency energy accents; on tracks with an identical
+  kick/bass on every beat it can be off by one or more beats — use the grid's DOWNBEAT button
+  at a bar start. BPM octave errors (half/double) can be fixed with ½× / 2×.
+* **Analysis results** are cached for the browser session only (persistent library: Phase 8).
+  A 6-minute track takes ~1–2 s to analyse in the worker.
 
 * **Scratching** is a direct "vinyl" model: no motor torque/inertia simulation, no platter
   start/brake time, and the browser's pointer events (~60–120 Hz) limit how fast hand

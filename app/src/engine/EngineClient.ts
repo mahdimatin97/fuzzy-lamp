@@ -11,6 +11,7 @@ import { createStore } from '../state/store.ts';
 import { decodeAudioFile } from '../audio/decode.ts';
 import { readMetadata, type TrackMeta } from '../audio/metadata.ts';
 import type { WaveformData } from '../analysis/waveform.ts';
+import type { BeatGrid } from '../analysis/beats.ts';
 
 export type EngineStatus = 'off' | 'starting' | 'running' | 'suspended' | 'error';
 
@@ -18,6 +19,9 @@ export interface DeckInfo {
   meta: TrackMeta | null;
   file: File | null;
   waveform: WaveformData | null;
+  grid: BeatGrid | null;
+  gridSource: 'auto' | 'tag' | 'tap' | 'edit' | null;
+  analyzing: boolean;
   loading: null | { stage: 'reading' | 'decoding' | 'uploading'; progress: number; name: string };
   error: string | null;
   loadId: number;
@@ -74,7 +78,15 @@ const emptyTelemetry = (): EngineTelemetry => ({
   dsp: { load: 0, peakLoad: 0, overloads: 0 },
 });
 
-const emptyDeckInfo = (): DeckInfo => ({ meta: null, file: null, waveform: null, loading: null, error: null, loadId: 0 });
+const emptyDeckInfo = (): DeckInfo => ({ meta: null, file: null, waveform: null, grid: null, gridSource: null, analyzing: false, loading: null, error: null, loadId: 0 });
+
+interface CachedAnalysis {
+  waveform: WaveformData | null;
+  grid: BeatGrid | null;
+  gridSource: DeckInfo['gridSource'];
+}
+
+const fileKey = (f: File, sampleRate: number) => `${f.name}|${f.size}|${f.lastModified}|${sampleRate}`;
 
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void>; sinkId?: string };
 
@@ -103,7 +115,9 @@ export class EngineClient {
   private wasmBytes: ArrayBuffer | null = null;
   private analysis: Worker | null = null;
   private analysisId = 0;
-  private analysisWaiters = new Map<number, (w: WaveformData) => void>();
+  private analysisWaiters = new Map<number, { waveform: (w: WaveformData) => void; beats: (g: BeatGrid | null) => void }>();
+  /** Analysis results of this session (persistent library storage is Phase 8). */
+  private cache = new Map<string, CachedAnalysis>();
   private loadResolvers = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
   private nextLoadId = 1;
   private nextAutomationId = 1;
@@ -228,6 +242,10 @@ export class EngineClient {
         this.seek(deck, d.position);
         d.hotCues.forEach((t, i) => t >= 0 && this.send({ type: 'deck', deck, cmd: DeckCommand.SetHotCue, a: i, b: t }));
         if (d.loopStart >= 0 && d.loopEnd > d.loopStart) this.setLoop(deck, d.loopStart, d.loopEnd, d.loopActive);
+        const prevGrid = before.decks[deck].grid;
+        if (prevGrid) this.setBeatGrid(deck, prevGrid, before.decks[deck].gridSource);
+        this.setQuantize(deck, d.quantize);
+        if (d.synced) this.setSync(deck, true);
         if (d.playing) this.play(deck);
       }),
     );
@@ -311,18 +329,27 @@ export class EngineClient {
 
   // ------------------------------------------------------------------ loading
 
-  private waveform(left: Float32Array, right: Float32Array, sampleRate: number): Promise<WaveformData> {
-    this.analysis ??= new AnalysisWorker();
-    this.analysis.onmessage = (e: MessageEvent<{ id: number; waveform: WaveformData }>) => {
-      this.analysisWaiters.get(e.data.id)?.(e.data.waveform);
-      this.analysisWaiters.delete(e.data.id);
-    };
+  private analyze(left: Float32Array, right: Float32Array, sampleRate: number) {
+    if (!this.analysis) {
+      this.analysis = new AnalysisWorker();
+      this.analysis.onmessage = (e: MessageEvent<{ id: number; kind: string; waveform?: WaveformData; grid?: BeatGrid | null; message?: string }>) => {
+        const w = this.analysisWaiters.get(e.data.id);
+        if (!w) return;
+        if (e.data.kind === 'waveform') w.waveform(e.data.waveform!);
+        else if (e.data.kind === 'beats') {
+          w.beats(e.data.grid ?? null);
+          this.analysisWaiters.delete(e.data.id);
+        } else if (e.data.kind === 'error') this.log('warn', `analysis: ${e.data.message}`);
+      };
+    }
     const id = ++this.analysisId;
-    return new Promise((resolve) => {
-      this.analysisWaiters.set(id, resolve);
-      const l = left.slice(), r = right.slice();
-      this.analysis!.postMessage({ id, left: l, right: r, sampleRate }, [l.buffer, r.buffer]);
-    });
+    let resolveW!: (w: WaveformData) => void, resolveB!: (g: BeatGrid | null) => void;
+    const waveform = new Promise<WaveformData>((r) => (resolveW = r));
+    const beats = new Promise<BeatGrid | null>((r) => (resolveB = r));
+    this.analysisWaiters.set(id, { waveform: resolveW, beats: resolveB });
+    const l = left.slice(), r = right.slice();
+    this.analysis.postMessage({ id, left: l, right: r, sampleRate }, [l.buffer, r.buffer]);
+    return { waveform, beats };
   }
 
   /** Decodes a file and loads it into a deck. Resolves when the deck can play it. */
@@ -339,7 +366,9 @@ export class EngineClient {
       this.patchDeck(deck, (d) => (d.loading ? { loading: { ...d.loading, stage: 'decoding' } } : {}));
       const audio = await decodeAudioFile(ctx, data);
       if (!current()) return;
-      const waveformPromise = this.waveform(audio.left, audio.right, audio.sampleRate);
+      const key = fileKey(file, audio.sampleRate);
+      const cached = this.cache.get(key);
+      const job = cached ? null : this.analyze(audio.left, audio.right, audio.sampleRate);
       this.patchDeck(deck, (d) => (d.loading ? { loading: { ...d.loading, stage: 'uploading', progress: 0 } } : {}));
       const loaded = new Promise<void>((resolve, reject) => this.loadResolvers.set(loadId, { resolve, reject }));
       this.send(
@@ -348,14 +377,33 @@ export class EngineClient {
       );
       await loaded;
       if (!current()) return;
-      this.patchDeck(deck, () => ({ meta, file, loading: null, waveform: null }));
+      this.patchDeck(deck, () => ({ meta, file, loading: null, waveform: null, grid: null, gridSource: null, analyzing: true }));
       this.log(
         'info',
         `deck ${'AB'[deck]}: ${meta.artist ? meta.artist + ' – ' : ''}${meta.title} ` +
           `(${audio.duration.toFixed(1)} s, ${audio.sourceSampleRate} Hz ${audio.sourceChannels}ch)`,
       );
-      const waveform = await waveformPromise;
+      if (cached) {
+        this.patchDeck(deck, () => ({ waveform: cached.waveform, analyzing: false }));
+        if (cached.grid) this.setBeatGrid(deck, cached.grid, cached.gridSource ?? 'auto');
+        return;
+      }
+      const waveform = await job!.waveform;
       if (current()) this.patchDeck(deck, () => ({ waveform }));
+      const t0 = performance.now();
+      const grid = await job!.beats;
+      this.cache.set(key, { waveform, grid, gridSource: grid ? 'auto' : null });
+      if (!current()) return;
+      this.patchDeck(deck, () => ({ analyzing: false }));
+      if (grid && grid.confidence >= 0.2) {
+        this.setBeatGrid(deck, grid, 'auto');
+        this.log('info', `deck ${'AB'[deck]}: ${grid.bpm} BPM (confidence ${Math.round(grid.confidence * 100)} %, ${Math.round(performance.now() - t0)} ms)`);
+      } else if (meta.tagBpm) {
+        this.setBeatGrid(deck, { bpm: meta.tagBpm, firstBeat: 0, beatsPerBar: 4, confidence: 0 }, 'tag');
+        this.log('warn', `deck ${'AB'[deck]}: no reliable beat found, using tag BPM ${meta.tagBpm}`);
+      } else {
+        this.log('warn', `deck ${'AB'[deck]}: no reliable beat found (tap the tempo or edit the grid)`);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (current()) this.patchDeck(deck, () => ({ loading: null, error: `could not load ${file.name}: ${message}` }));
@@ -391,6 +439,23 @@ export class EngineClient {
   scratchRate(d: number, rate: number) { this.deck(d, DeckCommand.ScratchRate, rate); }
   scratchEnd(d: number) { this.deck(d, DeckCommand.ScratchEnd); }
   setStretchQuality(d: number, q: 0 | 1) { this.deck(d, DeckCommand.SetStretchQuality, q); }
+  setQuantize(d: number, on: boolean) { this.deck(d, DeckCommand.SetQuantize, on ? 1 : 0); }
+  setSync(d: number, on: boolean) { this.deck(d, DeckCommand.SetSync, on ? 1 : 0); }
+  loopBeats(d: number, beats: number) { this.deck(d, DeckCommand.LoopBeats, beats); }
+  beatJump(d: number, beats: number) { this.deck(d, DeckCommand.BeatJump, beats); }
+
+  /** Sets (or clears with null) a deck's beat grid; also stored in the session analysis cache. */
+  setBeatGrid(d: number, grid: BeatGrid | null, source: DeckInfo['gridSource']) {
+    this.deck(d, DeckCommand.SetBeatGrid, grid ? grid.bpm : 0, grid ? grid.firstBeat : 0);
+    this.patchDeck(d, () => ({ grid, gridSource: grid ? source : null }));
+    const info = this.store.get().decks[d];
+    if (info.file && this.ctx) {
+      const key = fileKey(info.file, this.ctx.sampleRate);
+      const c = this.cache.get(key);
+      this.cache.set(key, { waveform: c?.waveform ?? info.waveform, grid, gridSource: grid ? source : null });
+    }
+  }
+
   eject(d: number) {
     this.deck(d, DeckCommand.Unload);
     this.patchDeck(d, () => emptyDeckInfo());

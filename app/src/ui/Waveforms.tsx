@@ -96,6 +96,11 @@ export function OverviewWaveform({ deck }: { deck: number }) {
       ctx.fillRect(x, mid - a, 1, a * 2);
     }
     ctx.globalAlpha = 1;
+    if (info.grid) {
+      const phrase = (16 * 4 * 60) / info.grid.bpm;
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      for (let t = info.grid.firstBeat; t < d.duration; t += phrase) ctx.fillRect(Math.round((t / d.duration) * w), 0, 1, 4);
+    }
     drawMarkers(ctx, deck, d.duration, (t) => (t / d.duration) * w, h, true);
     ctx.fillStyle = '#fff';
     ctx.fillRect(Math.round(playX) - 1, 0, 2, h);
@@ -164,9 +169,31 @@ export function DetailWaveform({ deck }: { deck: number }) {
     const toX = (t: number) => (t - t0) * pxPerSec;
     const wf = info.waveform;
     const mid = h / 2;
-    // time ruler (1 s ticks); beat grid arrives with BPM analysis in Phase 4
-    ctx.fillStyle = 'rgba(255,255,255,0.05)';
-    for (let s = Math.ceil(t0); s < t0 + DETAIL_SECONDS; s++) ctx.fillRect(Math.round(toX(s)), 0, 1, h);
+    const grid = info.grid;
+    if (d.loaded && grid) {
+      // beat grid: thin beat lines, bright bar lines with bar numbers
+      const beat = 60 / grid.bpm;
+      const k0 = Math.ceil((Math.max(0, t0) - grid.firstBeat) / beat);
+      ctx.font = 'bold 9px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      for (let k = k0; ; k++) {
+        const t = grid.firstBeat + k * beat;
+        if (t > t0 + DETAIL_SECONDS || t > d.duration) break;
+        if (t < 0) continue;
+        const x = Math.round(toX(t));
+        const isBar = ((k % 4) + 4) % 4 === 0;
+        ctx.fillStyle = isBar ? 'rgba(255,80,80,0.55)' : 'rgba(255,255,255,0.13)';
+        ctx.fillRect(x, 0, 1, h);
+        if (isBar) {
+          ctx.fillStyle = 'rgba(255,120,120,0.8)';
+          ctx.fillText(String(Math.floor(k / 4) + 1), x + 3, h - 4);
+        }
+      }
+    } else {
+      // no grid yet: 1 s time ruler
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      for (let s = Math.ceil(t0); s < t0 + DETAIL_SECONDS; s++) ctx.fillRect(Math.round(toX(s)), 0, 1, h);
+    }
     if (d.loaded && wf) {
       const binsPerPx = wf.binsPerSecond / pxPerSec;
       for (let x = 0; x < w; x++) {

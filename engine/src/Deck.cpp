@@ -31,6 +31,9 @@ void Deck::load(std::unique_ptr<Track> track) {
     cuePoint_ = 0;
     for (auto &h : hotCues_) h = -1;
     cur_ = VoiceRef{};
+    gridBpm_ = 0;
+    gridFirst_ = 0;
+    syncBend_ = 0;
 }
 
 void Deck::unload() {
@@ -53,6 +56,7 @@ Frames Deck::clampFrame(Frames f) const {
 
 VoiceKind Deck::desiredVoice() const {
     if (scratching_) return VoiceKind::Direct;  // vinyl: signed rate, no stretching
+    // Sync's tiny phase corrections (<= 2 %) never force a voice switch on their own.
     const double total = tempoTarget_ * (1.0 + bend_);
     const bool stretchNeeded =
         (keyLock_ && std::fabs(total - 1.0) > kRateEpsilon) || std::fabs(semitones_) > kRateEpsilon;
@@ -179,7 +183,8 @@ void Deck::cueDown() {
     }
     if (pendingStop_) return;
     if (parked_ != cuePoint_) {  // paused elsewhere: set a new cue point here
-        cuePoint_ = parked_;
+        cuePoint_ = quantizeFrame(parked_);
+        parked_ = cuePoint_;
         return;
     }
     // paused on the cue point: preview while held
@@ -205,7 +210,7 @@ void Deck::seekSeconds(double seconds) {
 void Deck::hotCue(int index) {
     if (!track_ || index < 0 || index >= kNumHotCues) return;
     if (hotCues_[index] < 0) {
-        hotCues_[index] = clampFrame(Frames(std::llround(heardPosition())));
+        hotCues_[index] = clampFrame(quantizeFrame(Frames(std::llround(heardPosition()))));
         return;
     }
     if (cuePreviewing_) playLatched_ = true;
@@ -213,7 +218,15 @@ void Deck::hotCue(int index) {
         parked_ = hotCues_[index];
         play();
     } else {
-        requestJump(hotCues_[index], true);
+        Frames target = hotCues_[index];
+        if (quantize_ && hasBeatGrid()) {
+            // keep the running beat phase: land on the cue's beat at the same offset into the beat
+            const double heard = heardPosition();
+            const double beat = beatLengthFrames();
+            const double offset = heard - (gridFirst_ + std::round(beatsAt(heard)) * beat);
+            target = clampFrame(Frames(std::llround(double(target) + offset)));
+        }
+        requestJump(target, true);
         if (pendingStop_) play();
     }
 }
@@ -263,7 +276,7 @@ void Deck::loopIn() {
     if (!track_) return;
     auto &L = reader_.loop();
     const bool wasActive = L.active;
-    L.start = clampFrame(Frames(std::llround(heardPosition())));
+    L.start = clampFrame(quantizeFrame(Frames(std::llround(heardPosition()))));
     L.end = -1;
     L.active = false;
     if (wasActive) onLoopChanged();
@@ -273,7 +286,11 @@ void Deck::loopOut() {
     if (!track_) return;
     auto &L = reader_.loop();
     if (L.start < 0) return;
-    const Frames end = clampFrame(Frames(std::llround(heardPosition())));
+    Frames end = clampFrame(Frames(std::llround(heardPosition())));
+    if (quantize_ && hasBeatGrid()) {
+        end = quantizeFrame(end);
+        if (end <= L.start) end = L.start + Frames(std::llround(beatLengthFrames()));
+    }
     if (end - L.start < minLoopFrames(sampleRate_)) return;
     L.end = end;
     L.active = true;
@@ -312,6 +329,53 @@ void Deck::scaleLoop(double factor) {
     const Frames len = std::max(minLoopFrames(sampleRate_), Frames(std::llround(double(L.length()) * factor)));
     L.end = clampFrame(L.start + len);
     if (L.active) onLoopChanged();
+}
+
+// ------------------------------------------------------------------ beat grid
+
+void Deck::setBeatGrid(double bpm, double firstBeatSeconds) {
+    if (!(bpm > 0) || bpm > 999) {
+        gridBpm_ = 0;
+        return;
+    }
+    gridBpm_ = bpm;
+    gridFirst_ = firstBeatSeconds * sampleRate_;
+}
+
+Frames Deck::quantizeFrame(Frames f) const {
+    if (!quantize_ || !hasBeatGrid()) return f;
+    const double beat = beatLengthFrames();
+    return clampFrame(Frames(std::llround(gridFirst_ + std::round((double(f) - gridFirst_) / beat) * beat)));
+}
+
+void Deck::loopBeats(double beats) {
+    if (!hasBeatGrid() || beats <= 0) return;
+    const double beat = beatLengthFrames();
+    const double heard = heardPosition();
+    // Auto loops start on the current beat (or exactly here when quantize is off).
+    const double start = quantize_ ? gridFirst_ + std::floor(beatsAt(heard) + 1e-6) * beat : heard;
+    auto &L = reader_.loop();
+    L.start = clampFrame(Frames(std::llround(start)));
+    L.end = clampFrame(Frames(std::llround(start + beats * beat)));
+    if (L.end - L.start < minLoopFrames(sampleRate_)) return;
+    L.active = true;
+    onLoopChanged();
+}
+
+void Deck::beatJump(double beats) {
+    if (!hasBeatGrid() || !track_) return;
+    const double delta = beats * beatLengthFrames();
+    auto &L = reader_.loop();
+    if (L.active && L.valid()) {
+        L.start = clampFrame(Frames(std::llround(double(L.start) + delta)));
+        L.end = clampFrame(Frames(std::llround(double(L.end) + delta)));
+    }
+    requestJump(Frames(std::llround(heardPosition() + delta)), true);
+}
+
+void Deck::phaseJump(double beats) {
+    if (!playing() || !hasBeatGrid()) return;
+    requestJump(Frames(std::llround(heardPosition() + beats * beatLengthFrames())), true);
 }
 
 // ------------------------------------------------------------------ tempo & key
@@ -405,7 +469,7 @@ void Deck::process(float *outL, float *outR, int n) {
 
     // Smooth tempo changes (pitch fader, bend) over ~20 ms; the platter follows a scratching
     // hand much faster (~6 ms) and may run backwards.
-    const double target = scratching_ ? scratchRate_ : std::clamp(tempoTarget_ * (1.0 + bend_), 0.0, kMaxTotalRate);
+    const double target = scratching_ ? scratchRate_ : std::clamp(tempoTarget_ * (1.0 + bend_ + syncBend_), 0.0, kMaxTotalRate);
     const double tau = scratching_ ? 0.006 : 0.02;
     rate_ += (target - rate_) * (1.0 - std::exp(-double(n) / (tau * sampleRate_)));
     if (std::fabs(target - rate_) < 1.0e-7) rate_ = target;

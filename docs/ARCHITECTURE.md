@@ -108,6 +108,20 @@ A phase-vocoder stretcher has ~120 ms of internal latency. The deck hides it:
   clicks in the output occur within 4 ms of the reported position. This is what beat sync
   (Phase 4) and the transition engine (Phase 5) depend on.
 
+### Beat grid and Sync
+
+* Analysis (`app/src/analysis/beats.ts`, Web Worker): onset envelope (log spectral flux at
+  200 frames/s) → autocorrelation tempo candidates with a log-normal prior → comb-filter
+  refinement to ~0.002 BPM over the whole track → phase → downbeat from low-band energy →
+  confidence (phase contrast × segment consistency × candidate separation). Constant-tempo
+  grid, as rekordbox/Serato use by default.
+* The grid lives in the engine deck (`SetBeatGrid`). Quantize snaps cue/hot-cue/loop points
+  and keeps the beat phase on hot-cue jumps; auto loops start on the current beat.
+* Sync (`Engine::updateSync`, every ≤128 frames in the audio thread): the follower's tempo is
+  set to the leader's BPM (×2/×½ allowed); on engage or play it jumps onto the leader's beat
+  phase (crossfaded), then a proportional rate correction (≤ 2 %, τ = 0.75 s) holds the lock.
+  Phase is measured from the latency-compensated heard positions.
+
 ### Track loading
 
 File → `decodeAudioData` (or the built-in AIFF parser) at the engine sample rate → PCM is
@@ -166,8 +180,8 @@ There is exactly **one** engine, **one** mixer and **one** command protocol.
 | 1 | Architecture, C++ engine core, WASM/AudioWorklet host, two independent decks (transport, CDJ cue, 8 hot cues, loops, tempo + key via Signalsmith, key lock, pitch bend, jog), minimal mixer (channel faders, emergency cut, constant-power crossfader, master, safety limiter, meters), waveform overview/detail, track tray, device/sample-rate selection, diagnostics, tests | **Done** |
 | 2 | Mixer: trim/gain, 3-band isolator EQ (LR4, 250 Hz / 2.5 kHz) with kills, one-knob LPF/HPF filter, crossfader curves (smooth/linear/sharp) + A/THRU/B assign, headphone cue bus (PFL, cue/master blend, level, split-cue or outputs 3-4), sample-accurate automation scheduler with manual takeover | **Done** |
 | 3 | Tempo/pitch refinement: jog VINYL (scratch: signed-rate direct voice, forwards/backwards, hold-to-stop) and NUDGE modes, key-lock quality High/Eco with click-free switch, tap tempo, target-BPM entry, adjustable 60–200 BPM limits, progressive pitch-bend buttons, ±8/16/50 % ranges | **Done** |
-| 4 (next) | BPM detection, beat tracking, beat grid editing, quantize, beat loops, Sync (tempo + phase) with master deck | |
-| 5 | Smart Transition engine: planner, 10 transition styles, beat-aligned durations, preview (pre-listen in the cue bus), Smart Switch, Manual Switch, automation levels | |
+| 4 | BPM detection + beat grid + downbeat (analysis worker, cached per session), grid editing (shift, ½×/2×, downbeat), quantize, auto beat loops ½–16, beat jump ±4/16, SYNC (tempo + continuous phase lock, double/half time), bar.beat counter, master BPM | **Done** |
+| 5 (next) | Smart Transition engine: planner, 10 transition styles, beat-aligned durations, preview (pre-listen in the cue bus), Smart Switch, Manual Switch, automation levels | |
 | 6 | Key detection + Camelot compatibility, phrase/section detection, energy analysis, recommendation scoring, confidence | |
 | 7 | Effects (echo, reverb, delay, flanger, phaser, beat repeat, roll, noise, filter, distortion, transient shaper) in the C++ core; offline stem separation (Demucs) + 4-stem playback | |
 | 8 | Library: IndexedDB persistence of analysis, playlists, history, search, settings | |

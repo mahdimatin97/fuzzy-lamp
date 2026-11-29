@@ -35,8 +35,8 @@ export interface UiState {
   files: ImportedFile[];
   settingsOpen: boolean;
   jogMode: ('vinyl' | 'nudge')[];
-  trackBpm: (number | null)[]; // original BPM of the loaded track (tag or tap tempo)
-  bpmSource: ('tag' | 'tap' | null)[];
+  trackBpm: (number | null)[]; // original BPM of the loaded track (mirror of the engine beat grid)
+  bpmSource: ('auto' | 'tag' | 'tap' | 'edit' | null)[];
   bpmMin: number;
   bpmMax: number;
   stretchQuality: 0 | 1;
@@ -154,8 +154,43 @@ export const actions = {
   setJogMode(deck: number, mode: 'vinyl' | 'nudge') {
     ui.set((s) => ({ jogMode: setAt(s.jogMode, deck, mode) }));
   },
-  setTrackBpm(deck: number, bpm: number | null, source: 'tag' | 'tap' | null) {
-    ui.set((s) => ({ trackBpm: setAt(s.trackBpm, deck, bpm), bpmSource: setAt(s.bpmSource, deck, source) }));
+  /** Sets the track BPM as a beat grid in the engine (keeps the current downbeat if any). */
+  setTrackBpm(deck: number, bpm: number | null, source: 'tag' | 'tap' | 'edit' | null) {
+    const g = engine.store.get().decks[deck].grid;
+    engine.setBeatGrid(deck, bpm ? { bpm, firstBeat: g?.firstBeat ?? 0, beatsPerBar: 4, confidence: g?.confidence ?? 1 } : null, source);
+  },
+  /** Grid editing: move the grid by `seconds` (positive = later). */
+  gridShift(deck: number, seconds: number) {
+    const g = engine.store.get().decks[deck].grid;
+    if (!g) return;
+    const bar = (4 * 60) / g.bpm;
+    const first = (((g.firstBeat + seconds) % bar) + bar) % bar;
+    engine.setBeatGrid(deck, { ...g, firstBeat: first }, 'edit');
+  },
+  /** Grid editing: x2 / x0.5 the BPM (fixes half/double-tempo detections). */
+  gridScale(deck: number, factor: number) {
+    const g = engine.store.get().decks[deck].grid;
+    if (!g) return;
+    const bpm = Math.round(g.bpm * factor * 1000) / 1000;
+    if (bpm < 20 || bpm > 400) return;
+    engine.setBeatGrid(deck, { ...g, bpm }, 'edit');
+  },
+  /** Grid editing: the beat at the current playhead becomes the first beat of a bar. */
+  setDownbeatHere(deck: number) {
+    const g = engine.store.get().decks[deck].grid;
+    if (!g) return;
+    const pos = engine.livePosition(deck);
+    const beat = 60 / g.bpm, bar = 4 * beat;
+    // snap to the nearest beat of the current grid, then make it a bar start
+    const nearest = g.firstBeat + Math.round((pos - g.firstBeat) / beat) * beat;
+    const first = ((nearest % bar) + bar) % bar;
+    engine.setBeatGrid(deck, { ...g, firstBeat: first }, 'edit');
+  },
+  setQuantize(deck: number, on: boolean) {
+    engine.setQuantize(deck, on);
+  },
+  setSync(deck: number, on: boolean) {
+    engine.setSync(deck, on);
   },
   /** Sets the tempo so the deck plays at `bpm` (needs a known track BPM); picks a fader range that fits. */
   setTargetBpm(deck: number, bpm: number): boolean {
@@ -256,19 +291,28 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// A newly loaded track takes its BPM from the file tag (or none until tapped / analysed).
+// Mirror the engine beat grid into the control state (BPM limits use it), and let a synced
+// deck's tempo fader follow the tempo the engine sets.
 if (typeof window !== 'undefined') {
-  let metas = engine.store.get().decks.map((d) => d.meta);
+  let grids = engine.store.get().decks.map((d) => d.grid);
+  let lastTempo = [1, 1];
   engine.store.subscribe(() => {
-    const decks = engine.store.get().decks;
-    decks.forEach((d, i) => {
-      if (d.meta && d.meta !== metas[i]) {
-        actions.setTrackBpm(i, d.meta.tagBpm ?? null, d.meta.tagBpm ? 'tag' : null);
+    const st = engine.store.get();
+    st.decks.forEach((d, i) => {
+      if (d.grid !== grids[i]) {
+        ui.set((s) => ({ trackBpm: setAt(s.trackBpm, i, d.grid?.bpm ?? null), bpmSource: setAt(s.bpmSource, i, d.gridSource) }));
         tapTimes[i].length = 0;
-        actions.setTempoPct(i, ui.get().tempoPct[i]); // re-apply BPM limits for the new track
       }
-      if (!d.meta && metas[i]) actions.setTrackBpm(i, null, null);
+      const t = st.telemetry.decks[i];
+      if (t.synced && Math.abs(t.tempo - lastTempo[i]) > 1e-6) {
+        const pct = (t.tempo - 1) * 100;
+        ui.set((s) => {
+          const range = ([8, 16, 50] as TempoRange[]).find((r) => Math.abs(pct) <= r) ?? 50;
+          return { tempoPct: setAt(s.tempoPct, i, pct), tempoRange: setAt(s.tempoRange, i, Math.max(s.tempoRange[i], range) as TempoRange) };
+        });
+      }
+      lastTempo[i] = t.tempo;
     });
-    metas = decks.map((d) => d.meta);
+    grids = st.decks.map((d) => d.grid);
   });
 }
