@@ -4,7 +4,7 @@ Three layers, all runnable headless (no sound card needed):
 
 | Layer | Command | What it proves |
 |---|---|---|
-| Native engine acceptance tests | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
+| Native engine acceptance tests (106 checks) | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
 | WASM integration tests | `cd app && npm test` | The exact `hdj-engine.wasm` shipped to the browser, driven through the same `WasmEngine`/`TrackUpload` code as the AudioWorklet, in 128-frame quanta. |
 | Browser end-to-end | `cd app && npm run build && npm run e2e` | Real Chromium + AudioWorklet: power on, import files through the UI, load decks, press PLAY/CUE/hot cue/loop/CUT buttons, move faders; asserts on live engine telemetry; saves screenshots to `app/tests/e2e/out/`. Needs Playwright (`npm i -D playwright` if not installed globally). |
 
@@ -20,7 +20,7 @@ Offline mixing of your own files: `./engine/build/hdj_render A.wav B.wav mix.wav
 | 3 | Deck B key change without tempo change | ✅ Phase 1 | native `testKeyWithoutTempo` (−5…+12 st within 10 cents, position exact), wasm test 2, e2e |
 | 4 | Sync BPM + beat phase | ⏳ Phase 4 | needs beat tracking; position tracking it relies on is already verified (≤ 4 ms) |
 | 5 | Crossfader blend in real time | ✅ Phase 1 | native `testCrossfader` (isolation > 60 dB at the ends, constant power ±1 dB, click-free), e2e |
-| 6 | Bass swap transition | ⏳ Phase 2 (EQ) / 5 | |
+| 6 | Bass swap transition | ✅ engine (Phase 2) · AI-triggered in Phase 5 | native `testBassSwapAutomation`: EQ-low swap scheduled on the automation clock + S-curve crossfade; only A's bass before, only B's after, never both at full level in any 50 ms window |
 | 7 | Smart Switch automatic transition | ⏳ Phase 5 | |
 | 8 | Switch Manual/AI without interrupting playback | ⏳ Phase 5 | architecture guarantees it (same engine, only the command source changes) |
 | 9 | Analyse BPM and key of several files | ⏳ Phase 4/6 | |
@@ -30,3 +30,11 @@ Additional Phase 1 checks: bit-exact playback at 1.0×, vinyl mode, tempo+key in
 latency-compensated position, click-free hot-cue jumps / voice switches / loop wraps,
 CDJ cue semantics, loops in both voices, emergency cut (silent within 4 ms, click-free),
 limiter ceiling (−0.3 dBFS, never exceeded), end-of-track stop, block-size independence.
+
+Phase 2 checks: flat EQ level-transparent (±0.1 dB at 60 Hz…10 kHz), kills (LOW < −40 dB,
+MID < −25 dB, HIGH < −35 dB with other bands within ±1 dB), +6 dB boost, trim, LPF/HPF
+(> 40 dB rejection), filter centre = exact bypass, click-free full filter sweep, crossfader
+curve gains, THRU assign, headphone PFL (A in phones only while master carries only B),
+cue/master blend, automation timing (≤ 32 frames), manual takeover per parameter/channel.
+Browser e2e adds: kill/EQ/filter/CUE/curve/routing through the UI and an automated crossfade
+whose end value is adopted by the on-screen control.

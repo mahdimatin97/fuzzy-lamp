@@ -112,16 +112,20 @@ interface KnobProps {
   label: string;
   display?: string;
   size?: number;
+  bipolar?: boolean; // arc drawn from the centre (EQ, filter)
+  automated?: boolean; // value currently driven by engine automation
+  dim?: boolean; // e.g. band killed
+  className?: string;
 }
 
 /** Rotary knob: vertical drag, wheel, keyboard, double-click reset. */
-export function Knob({ value, min = 0, max = 1, defaultValue, onChange, label, display, size = 40 }: KnobProps) {
+export function Knob({ value, min = 0, max = 1, defaultValue, onChange, label, display, size = 40, bipolar, automated, dim, className = '' }: KnobProps) {
   const drag = useRef<{ y: number; v: number } | null>(null);
   const n = (value - min) / (max - min);
   const angle = -135 + n * 270;
   const clamp = (v: number) => Math.min(max, Math.max(min, v));
   return (
-    <div className="knob-wrap">
+    <div className={`knob-wrap ${automated ? 'is-auto' : ''} ${dim ? 'is-dim' : ''} ${className}`}>
       <div
         className="knob"
         style={{ width: size, height: size }}
@@ -150,7 +154,11 @@ export function Knob({ value, min = 0, max = 1, defaultValue, onChange, label, d
       >
         <svg viewBox="0 0 40 40" width={size} height={size} aria-hidden>
           <path d={arcPath(20, 20, 17, -135, 135)} className="knob-track" />
-          <path d={arcPath(20, 20, 17, -135, angle)} className="knob-value" />
+          {bipolar ? (
+            <path d={angle >= 0 ? arcPath(20, 20, 17, 0, angle) : arcPath(20, 20, 17, angle, 0)} className="knob-value" />
+          ) : (
+            <path d={arcPath(20, 20, 17, -135, angle)} className="knob-value" />
+          )}
           <circle cx="20" cy="20" r="12.5" className="knob-body" />
           <line x1="20" y1="20" x2={20 + 10 * Math.sin((angle * Math.PI) / 180)} y2={20 - 10 * Math.cos((angle * Math.PI) / 180)} className="knob-pointer" />
         </svg>

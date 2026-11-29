@@ -30,6 +30,28 @@ export interface MixerTelemetry {
   channelMute: boolean[];
   crossfader: number;
   masterLevel: number;
+  trim: number[]; // dB per channel
+  eq: [number, number, number][]; // low/mid/high dB per channel
+  filter: number[]; // -1..1 per channel
+  cue: boolean[];
+  assign: number[]; // 0 A, 1 THRU, 2 B
+  crossfaderCurve: number; // 0 smooth, 1 linear, 2 sharp
+  headphoneLevel: number;
+  cueMix: number;
+  phonesPeak: [number, number];
+  automated: number[]; // per channel bitmask (1 << MixerCommand id)
+}
+
+export type HeadphoneRouting = 'off' | 'split' | 'multichannel';
+
+export interface AutomationLane {
+  param: number; // automatable MixerCommand id
+  channel: number; // deck index (ignored for global params)
+  start: number; // seconds from now (or engine frame when absolute)
+  end: number;
+  from: number;
+  to: number;
+  curve?: 0 | 1 | 2; // linear, S-curve, step
 }
 
 export interface DspTelemetry {
@@ -39,7 +61,7 @@ export interface DspTelemetry {
 }
 
 export interface EngineTelemetry {
-  frame: number; // engine frame counter at snapshot time
+  frame: number; // engine frame counter at snapshot time (automation clock)
   sampleRate: number;
   decks: DeckTelemetry[];
   mixer: MixerTelemetry;

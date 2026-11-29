@@ -23,6 +23,9 @@ interface HdjExports {
   hdj_deck_query(engine: number, deck: number, what: number, index: number): number;
   hdj_mixer_command(engine: number, cmd: number, channel: number, value: number): void;
   hdj_mixer_query(engine: number, what: number, channel: number): number;
+  hdj_automation_add(engine: number, param: number, channel: number, start: number, end: number, v0: number, v1: number, curve: number): number;
+  hdj_automation_cancel(engine: number, param: number, channel: number): void;
+  hdj_engine_frame(engine: number): number;
 }
 
 // The engine is built against WASI libc; it never does I/O, but libc references a few
@@ -114,6 +117,19 @@ export class WasmEngine {
     return this.x.hdj_mixer_query(this.handle, what, channel);
   }
 
+  // ---- automation (engine clock in frames)
+  get frame(): number {
+    return this.x.hdj_engine_frame(this.handle);
+  }
+  /** Schedules a lane; times are engine frames. Returns false if rejected. */
+  automate(param: number, channel: number, startFrame: number, endFrame: number, from: number, to: number, curve = 0): boolean {
+    return this.x.hdj_automation_add(this.handle, param, channel, startFrame, endFrame, from, to, curve) === 1;
+  }
+  /** param < 0: cancel all; 0: all params of a channel; otherwise that param. */
+  cancelAutomation(param = -1, channel = 0): void {
+    this.x.hdj_automation_cancel(this.handle, param, channel);
+  }
+
   // ---- track upload (see TrackUpload)
   createTrack(frames: number, sampleRate: number): number {
     return this.x.hdj_track_create(frames, sampleRate);
@@ -156,12 +172,18 @@ export class WasmEngine {
   mixerTelemetry(): MixerTelemetry {
     const q = (w: number, ch = 0) => this.mixerQuery(w, ch);
     const channelPeak: [number, number][] = [];
-    const channelFader: number[] = [];
-    const channelMute: boolean[] = [];
+    const channelFader: number[] = [], channelMute: boolean[] = [], trim: number[] = [], filter: number[] = [];
+    const eq: [number, number, number][] = [], cue: boolean[] = [], assign: number[] = [], automated: number[] = [];
     for (let d = 0; d < NUM_DECKS; d++) {
       channelPeak.push([q(MixerQuery.ChannelPeakL, d), q(MixerQuery.ChannelPeakR, d)]);
       channelFader.push(q(MixerQuery.ChannelFader, d));
       channelMute.push(q(MixerQuery.ChannelMute, d) !== 0);
+      trim.push(q(MixerQuery.Trim, d));
+      eq.push([q(MixerQuery.EqLow, d), q(MixerQuery.EqMid, d), q(MixerQuery.EqHigh, d)]);
+      filter.push(q(MixerQuery.Filter, d));
+      cue.push(q(MixerQuery.Cue, d) !== 0);
+      assign.push(q(MixerQuery.Assign, d));
+      automated.push(q(MixerQuery.Automated, d));
     }
     const t: MixerTelemetry = {
       channelPeak,
@@ -172,6 +194,16 @@ export class WasmEngine {
       channelMute,
       crossfader: q(MixerQuery.Crossfader),
       masterLevel: q(MixerQuery.MasterLevel),
+      trim,
+      eq,
+      filter,
+      cue,
+      assign,
+      crossfaderCurve: q(MixerQuery.CrossfaderCurve),
+      headphoneLevel: q(MixerQuery.HeadphoneLevel),
+      cueMix: q(MixerQuery.CueMix),
+      phonesPeak: [q(MixerQuery.PhonesPeakL), q(MixerQuery.PhonesPeakR)],
+      automated,
     };
     this.mixerCommand(MixerCommand.ResetMeters);
     return t;

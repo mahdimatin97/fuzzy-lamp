@@ -4,6 +4,7 @@
 
 #include "TestUtil.h"
 
+#include <array>
 #include <cstring>
 #include <sys/stat.h>
 
@@ -45,19 +46,20 @@ void testTwoDecksSimultaneous() {  // ACCEPTANCE TEST 1 + TEST 10
 }
 
 void testUnityIsBitExact() {
-    Engine e(SR);
+    // The deck itself is bit-exact at 1.0x. (The mixer's isolator EQ is an all-pass when flat:
+    // level-transparent but not sample-identical, like analogue/digital DJ mixers.)
+    Deck d;
+    d.prepare(SR);
     auto t = sineTrack(SR, 4, 1000, 0.25f);
     std::vector<float> ref(t->left, t->left + t->frames);
-    e.deck(0).load(std::move(t));
-    e.mixer().setCrossfader(-1);  // A only, cos(0) = 1
-    e.deck(0).play();
-    Stereo out = render(e, 2.0);
-    // Skip the 4 ms de-click fade-in and the limiter look-ahead delay.
-    const int delay = e.mixer().limiter().latencyFrames();
+    d.load(std::move(t));
+    d.play();
+    std::vector<float> l(96000, 0.0f), r(96000, 0.0f);
+    for (size_t i = 0; i < l.size(); i += 128) d.process(&l[i], &r[i], 128);
     double maxErr = 0;
-    for (size_t i = 10000; i < 90000; ++i) maxErr = std::max(maxErr, double(std::fabs(out.l[i] - ref[i - size_t(delay)])));
-    CHECK(maxErr < 1e-6, "direct voice at 1.0x is bit-exact (max err %g)", maxErr);
-    CHECK(e.deck(0).activeVoice() == VoiceKind::Direct, "unity tempo uses the direct voice");
+    for (size_t i = 400; i < l.size(); ++i) maxErr = std::max(maxErr, double(std::fabs(l[i] - ref[i])));
+    CHECK(maxErr == 0.0, "direct voice at 1.0x is bit-exact (max err %g)", maxErr);
+    CHECK(d.activeVoice() == VoiceKind::Direct, "unity tempo uses the direct voice");
 }
 
 void testTempoWithoutPitch() {  // ACCEPTANCE TEST 2
@@ -333,6 +335,208 @@ void testBlockSizeIndependence() {
     CHECK(diff < 0.02, "render is block-size independent (max diff %g)", diff);
 }
 
+
+// ============================================================================ Phase 2: mixer
+
+struct Render4 { Stereo master, phones; };
+Render4 render4(Engine &e, double seconds, const std::function<void(double)> &each = nullptr) {
+    const size_t total = size_t(seconds * SR);
+    Render4 r;
+    for (auto *s : {&r.master, &r.phones}) { s->l.resize(total); s->r.resize(total); }
+    for (size_t done = 0; done < total; done += 128) {
+        const int n = int(std::min<size_t>(128, total - done));
+        if (each) each(double(done) / SR);
+        float *outs[4] = {r.master.l.data() + done, r.master.r.data() + done, r.phones.l.data() + done, r.phones.r.data() + done};
+        e.process(outs, 4, n);
+    }
+    return r;
+}
+
+std::unique_ptr<Track> threeTones(double seconds) {
+    return makeTrack(SR, seconds, [](double t, int) {
+        return float(0.2 * (std::sin(2 * M_PI * 60 * t) + std::sin(2 * M_PI * 1000 * t) + std::sin(2 * M_PI * 10000 * t)));
+    });
+}
+
+// Level (dB) of 60 Hz / 1 kHz / 10 kHz after the strip, relative to the same tones with a flat strip.
+std::array<double, 3> stripResponse(const std::function<void(Engine &)> &setup) {
+    auto measure = [](const std::function<void(Engine &)> &fn) {
+        Engine e(SR);
+        e.deck(0).load(threeTones(10));
+        e.mixer().setCrossfader(-1);
+        fn(e);
+        e.deck(0).play();
+        Stereo o = render(e, 2.0);
+        return std::array<double, 3>{powerAt(o, 1, 2, 60), powerAt(o, 1, 2, 1000), powerAt(o, 1, 2, 10000)};
+    };
+    auto ref = measure([](Engine &) {});
+    auto got = measure(setup);
+    std::array<double, 3> db{};
+    for (int i = 0; i < 3; ++i) db[i] = 10 * std::log10(std::max(got[i], 1e-30) / ref[i]);
+    return db;
+}
+
+void testEqFlatIsTransparent() {
+    Engine e(SR);
+    e.deck(0).load(threeTones(10));
+    e.mixer().setCrossfader(-1);
+    e.deck(0).play();
+    Stereo o = render(e, 2.0);
+    // Each tone has amplitude 0.2 at the source: compare absolute levels.
+    for (double hz : {60.0, 250.0, 1000.0, 2500.0, 10000.0}) {
+        Engine e2(SR);
+        e2.deck(0).load(sineTrack(SR, 10, hz, 0.2f));
+        e2.mixer().setCrossfader(-1);
+        e2.deck(0).play();
+        Stereo o2 = render(e2, 1.5);
+        const double rmsOut = rms(o2.l, size_t(0.5 * SR), o2.size());
+        const double db = 20 * std::log10(rmsOut / (0.2 / std::sqrt(2.0)));
+        CHECK(std::fabs(db) < 0.1, "flat EQ passes %.0f Hz at unity (%.3f dB)", hz, db);
+    }
+    (void)o;
+}
+
+void testEqKills() {
+    auto low = stripResponse([](Engine &e) { e.setMixerParam(7, 0, -60, true); });
+    CHECK(low[0] < -40 && std::fabs(low[1]) < 1.0 && std::fabs(low[2]) < 0.5, "LOW kill: 60 Hz %.1f dB, 1k %.1f, 10k %.1f", low[0], low[1], low[2]);
+    auto mid = stripResponse([](Engine &e) { e.setMixerParam(8, 0, -60, true); });
+    CHECK(mid[1] < -25 && std::fabs(mid[0]) < 0.5 && std::fabs(mid[2]) < 1.0, "MID kill: 1k %.1f dB, 60 Hz %.1f, 10k %.1f", mid[1], mid[0], mid[2]);
+    auto high = stripResponse([](Engine &e) { e.setMixerParam(9, 0, -60, true); });
+    CHECK(high[2] < -35 && std::fabs(high[0]) < 0.5 && std::fabs(high[1]) < 1.0, "HIGH kill: 10k %.1f dB, 60 Hz %.1f, 1k %.1f", high[2], high[0], high[1]);
+    auto boost = stripResponse([](Engine &e) { e.setMixerParam(7, 0, 6, true); });
+    CHECK(std::fabs(boost[0] - 6) < 0.5, "LOW +6 dB boosts 60 Hz by %.2f dB", boost[0]);
+    auto trim = stripResponse([](Engine &e) { e.setMixerParam(6, 0, -6, true); });
+    CHECK(std::fabs(trim[1] + 6) < 0.1 && std::fabs(trim[0] + 6) < 0.1, "TRIM -6 dB (%.2f / %.2f)", trim[0], trim[1]);
+}
+
+void testFilter() {
+    auto lp = stripResponse([](Engine &e) { e.setMixerParam(10, 0, -0.7f, true); });
+    CHECK(lp[2] < -40 && lp[0] > -1.5, "LPF at -0.7: 10k %.1f dB, 60 Hz %.1f dB", lp[2], lp[0]);
+    auto hp = stripResponse([](Engine &e) { e.setMixerParam(10, 0, 0.7f, true); });
+    CHECK(hp[0] < -40 && hp[2] > -1.5, "HPF at +0.7: 60 Hz %.1f dB, 10k %.1f dB", hp[0], hp[2]);
+    auto off = stripResponse([](Engine &e) { e.setMixerParam(10, 0, 0.01f, true); });
+    CHECK(std::fabs(off[0]) < 0.01 && std::fabs(off[1]) < 0.01 && std::fabs(off[2]) < 0.01, "filter centre detent is bypass");
+    // Full sweep LP -> HP and back must be click-free.
+    Engine e(SR);
+    e.deck(0).load(sineTrack(SR, 20, 220, 0.5f));
+    e.mixer().setCrossfader(-1);
+    e.deck(0).play();
+    Stereo o = render(e, 4.0, 128, [&](double t) {
+        const float x = float(std::sin(2 * M_PI * t / 4.0));  // -> +1 -> 0 -> -1 -> 0
+        e.setMixerParam(10, 0, x, true);
+    });
+    save("p2_filter_sweep", o);
+    const float worst = maxSecondDiff(o.l, 2000, o.size());
+    CHECK(worst < 0.01, "filter sweep is click-free (max d2 %g)", worst);
+}
+
+void testCrossfaderCurvesAndAssign() {
+    Engine e(SR);
+    auto &m = e.mixer();
+    m.setCrossfader(0);
+    m.setCrossfaderCurve(CrossfaderCurve::Smooth);
+    CHECK(std::fabs(m.crossfaderGain(Assign::A) - 0.7071f) < 1e-3, "smooth curve -3 dB at centre");
+    m.setCrossfaderCurve(CrossfaderCurve::Linear);
+    CHECK(std::fabs(m.crossfaderGain(Assign::B) - 0.5f) < 1e-3, "linear curve -6 dB at centre");
+    m.setCrossfaderCurve(CrossfaderCurve::Sharp);
+    CHECK(m.crossfaderGain(Assign::A) == 1.0f && m.crossfaderGain(Assign::B) == 1.0f, "sharp curve: both full at centre");
+    m.setCrossfader(0.9f);  // 95% of travel from A to B
+    CHECK(m.crossfaderGain(Assign::A) == 1.0f, "sharp curve: A still full at 95%% travel");
+    m.setCrossfader(1.0f);
+    CHECK(m.crossfaderGain(Assign::A) == 0.0f && m.crossfaderGain(Assign::Thru) == 1.0f, "sharp curve cuts at the end; THRU ignores crossfader");
+}
+
+void testHeadphoneCue() {
+    Engine e(SR);
+    e.deck(0).load(sineTrack(SR, 10, 440));
+    e.deck(1).load(sineTrack(SR, 10, 660));
+    e.mixer().setCrossfader(1);                  // audience hears only B
+    e.setMixerParam(1, 0, 0.0f, true);           // A fader down
+    e.setMixerParam(11, 0, 1.0f, true);          // CUE on A
+    e.setMixerParam(15, 0, 0.0f, true);          // phones = cue only
+    e.deck(0).play();
+    e.deck(1).play();
+    Render4 r = render4(e, 2.0);
+    save("p2_phones_cue_A", r.phones);
+    const size_t a = size_t(SR), b = size_t(2 * SR);
+    auto pw = [&](const Stereo &s, double hz) { return goertzelPower(s.l.data() + a, b - a, hz, SR); };
+    CHECK(pw(r.phones, 440) > 1e-3 && pw(r.phones, 660) < 1e-9, "phones hear deck A (pre-fader) only");
+    CHECK(pw(r.master, 660) > 1e-3 && pw(r.master, 440) < 1e-9, "master carries only deck B (A not leaking)");
+    e.setMixerParam(15, 0, 1.0f, true);          // phones = master
+    Render4 r2 = render4(e, 1.0);
+    const size_t c = size_t(0.5 * SR), d = size_t(SR);
+    CHECK(goertzelPower(r2.phones.l.data() + c, d - c, 660, SR) > 1e-3 && goertzelPower(r2.phones.l.data() + c, d - c, 440, SR) < 1e-9,
+          "CUE/MASTER knob at master: phones hear the master mix");
+}
+
+// ACCEPTANCE TEST 6 at engine level: a bass swap scheduled on the automation clock.
+void testBassSwapAutomation() {
+    Engine e(SR);
+    // Deck A: 50 Hz bass + 3 kHz hats; deck B: 80 Hz bass + 5 kHz hats.
+    e.deck(0).load(makeTrack(SR, 20, [](double t, int) { return float(0.3 * std::sin(2 * M_PI * 50 * t) + 0.1 * std::sin(2 * M_PI * 3000 * t)); }));
+    e.deck(1).load(makeTrack(SR, 20, [](double t, int) { return float(0.3 * std::sin(2 * M_PI * 80 * t) + 0.1 * std::sin(2 * M_PI * 5000 * t)); }));
+    e.mixer().setCrossfader(0);
+    e.setMixerParam(7, 1, -60, true);  // incoming deck B starts with its bass killed
+    e.deck(0).play();
+    e.deck(1).play();
+    const double swap = 2.0 * SR;  // "downbeat" at 2 s
+    auto &au = e.automation();
+    CHECK(au.add(7, 0, swap, swap, 0, -60, AutomationCurve::Step), "schedule A bass out");
+    CHECK(au.add(7, 1, swap, swap, -60, 0, AutomationCurve::Step), "schedule B bass in");
+    CHECK(au.add(3, Automation::kGlobal, swap, swap + 2 * SR, 0, 1, AutomationCurve::SCurve), "schedule crossfade to B");
+    Stereo o = render(e, 5.0);
+    save("p2_bass_swap", o);
+    auto pw = [&](double from, double to, double hz) { return powerAt(o, from, to, hz); };
+    CHECK(pw(1.0, 1.9, 50) > 1e-3 && pw(1.0, 1.9, 80) < pw(1.0, 1.9, 50) * 1e-3, "before swap: only A's bass");
+    CHECK(pw(2.1, 3.0, 80) > 1e-3 && pw(2.1, 3.0, 50) < pw(2.1, 3.0, 80) * 1e-3, "after swap: only B's bass");
+    CHECK(pw(1.0, 1.9, 5000) > 1e-4 && pw(2.1, 3.0, 3000) > 1e-4, "highs of both decks overlap during the blend");
+    CHECK(pw(4.2, 5.0, 3000) < pw(4.2, 5.0, 5000) * 1e-4, "after the crossfade only deck B remains");
+    CHECK(au.empty(), "finished lanes are released");
+    // Low-frequency overlap check: never both basses at full level in the same 50 ms window.
+    bool overlap = false;
+    for (double t = 1.0; t < 3.0; t += 0.05)
+        if (pw(t, t + 0.05, 50) > 1e-3 && pw(t, t + 0.05, 80) > 1e-3) overlap = true;
+    CHECK(!overlap, "no window where both basses play at full level");
+}
+
+void testManualTakeover() {
+    Engine e(SR);
+    e.automation().add(3, Automation::kGlobal, 0, SR * 4, -1, 1, AutomationCurve::Linear);
+    render(e, 1.0);
+    CHECK(std::fabs(e.mixer().crossfader() - (-0.5f)) < 0.01, "automation moves the crossfader (%.3f at 1 s)", e.mixer().crossfader());
+    CHECK(e.automation().automatedMask(0) & (1u << 3), "crossfader reported as automated");
+    e.setMixerParam(3, 0, -0.8f, true);  // DJ grabs the crossfader
+    render(e, 1.0);
+    CHECK(std::fabs(e.mixer().crossfader() + 0.8f) < 1e-6, "manual move cancels automation (stays at %.3f)", e.mixer().crossfader());
+    CHECK(e.automation().empty(), "lane removed after takeover");
+    // Automating one channel's EQ is not cancelled by touching another channel.
+    e.automation().add(7, 1, 0, 1e9, 0, -10, AutomationCurve::Linear);
+    e.setMixerParam(7, 0, -3, true);
+    CHECK(!e.automation().empty(), "takeover is per parameter and channel");
+}
+
+void testAutomationTiming() {
+    Engine e(SR);
+    const double at = 12345;
+    e.automation().add(1, 0, at, at, 1, 0, AutomationCurve::Step);  // fader A to 0 exactly at frame 12345
+    e.deck(0).load(sineTrack(SR, 5, 440));
+    e.mixer().setCrossfader(-1);
+    e.deck(0).play();
+    render(e, 0.5);
+    CHECK(e.mixer().channel(0).fader() == 0.0f, "step lane applied");
+    // Applied within one automation tick (32 frames) of the requested frame: verified via a second engine.
+    Engine e2(SR);
+    e2.automation().add(1, 0, at, at, 1, 0, AutomationCurve::Step);
+    float out0[128], out1[128], z[128];
+    float *outs[4] = {out0, out1, z, z};
+    double appliedAt = -1;
+    for (int f = 0; f < 20000; f += 16) {
+        e2.process(outs, 4, 16);
+        if (appliedAt < 0 && e2.mixer().channel(0).fader() == 0.0f) appliedAt = double(e2.framesProcessed());
+    }
+    CHECK(appliedAt >= at && appliedAt - at <= 32, "applied at frame %.0f (requested %.0f)", appliedAt, at);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -354,6 +558,14 @@ int main(int argc, char **argv) {
         {"limiter prevents clipping", testLimiterPreventsClipping},
         {"end of track", testEndOfTrackStops},
         {"block-size independence", testBlockSizeIndependence},
+        {"P2: flat EQ is level-transparent", testEqFlatIsTransparent},
+        {"P2: EQ kills, boost, trim", testEqKills},
+        {"P2: DJ filter LPF/HPF/bypass/sweep", testFilter},
+        {"P2: crossfader curves and assign", testCrossfaderCurvesAndAssign},
+        {"P2: headphone cue bus", testHeadphoneCue},
+        {"TEST 6: bass swap via automation", testBassSwapAutomation},
+        {"P2: manual takeover of automation", testManualTakeover},
+        {"P2: automation timing", testAutomationTiming},
     };
     for (auto &t : tests) {
         const int before = failures();

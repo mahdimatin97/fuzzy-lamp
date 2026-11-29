@@ -108,24 +108,12 @@ double hdj_deck_query(void *engine, int deck, int what, int index) {
 }
 
 void hdj_mixer_command(void *engine, int cmd, int channel, double value) {
-    Mixer &m = host(engine)->engine.mixer();
-    const bool ch = validDeck(channel);
-    switch (MixerCommand(cmd)) {
-        case MixerCommand::ChannelFader: if (ch) m.channel(channel).setFader(float(value)); break;
-        case MixerCommand::ChannelMute: if (ch) m.channel(channel).setMute(value != 0.0); break;
-        case MixerCommand::Crossfader: m.setCrossfader(float(value)); break;
-        case MixerCommand::MasterLevel: m.setMasterLevel(float(value)); break;
-        case MixerCommand::ResetMeters:
-            for (int i = 0; i < kNumDecks; ++i) m.channel(i).meter().reset();
-            m.masterMeter().reset();
-            m.limiter().resetStats();
-            m.resetClip();
-            break;
-    }
+    host(engine)->engine.setMixerParam(cmd, channel, float(value), true);
 }
 
 double hdj_mixer_query(void *engine, int what, int channel) {
-    Mixer &m = host(engine)->engine.mixer();
+    Engine &e = host(engine)->engine;
+    Mixer &m = e.mixer();
     const bool ch = validDeck(channel);
     switch (MixerQuery(what)) {
         case MixerQuery::ChannelPeakL: return ch ? m.channel(channel).meter().readLeft() : 0.0;
@@ -138,9 +126,38 @@ double hdj_mixer_query(void *engine, int what, int channel) {
         case MixerQuery::ChannelMute: return ch ? m.channel(channel).muted() : 0.0;
         case MixerQuery::Crossfader: return m.crossfader();
         case MixerQuery::MasterLevel: return m.masterLevel();
+        case MixerQuery::Trim: return ch ? m.channel(channel).trim() : 0.0;
+        case MixerQuery::EqLow: return ch ? m.channel(channel).eq(0) : 0.0;
+        case MixerQuery::EqMid: return ch ? m.channel(channel).eq(1) : 0.0;
+        case MixerQuery::EqHigh: return ch ? m.channel(channel).eq(2) : 0.0;
+        case MixerQuery::Filter: return ch ? m.channel(channel).filter() : 0.0;
+        case MixerQuery::Cue: return ch ? m.channel(channel).cue() : 0.0;
+        case MixerQuery::Assign: return ch ? int(m.channel(channel).assign()) : 0.0;
+        case MixerQuery::CrossfaderCurve: return int(m.crossfaderCurve());
+        case MixerQuery::HeadphoneLevel: return m.headphoneLevel();
+        case MixerQuery::CueMix: return m.cueMix();
+        case MixerQuery::EngineFrame: return double(e.framesProcessed());
+        case MixerQuery::PhonesPeakL: return m.phonesMeter().readLeft();
+        case MixerQuery::PhonesPeakR: return m.phonesMeter().readRight();
+        case MixerQuery::Automated: return double(e.automation().automatedMask(channel));
     }
     return 0.0;
 }
+
+int hdj_automation_add(void *engine, int param, int channel, double startFrame, double endFrame, double v0,
+                       double v1, int curve) {
+    if (!Engine::isAutomatable(param)) return 0;
+    const int c = Engine::isGlobal(param) ? Automation::kGlobal : channel;
+    return host(engine)->engine.automation().add(param, c, startFrame, endFrame, float(v0), float(v1),
+                                                AutomationCurve(curve < 0 || curve > 2 ? 0 : curve)) ? 1 : 0;
+}
+
+void hdj_automation_cancel(void *engine, int param, int channel) {
+    if (param < 0) host(engine)->engine.automation().cancelAll();
+    else host(engine)->engine.automation().cancel(param, channel);
+}
+
+double hdj_engine_frame(void *engine) { return double(host(engine)->engine.framesProcessed()); }
 
 void *hdj_alloc(int bytes) { return std::malloc(size_t(bytes)); }
 void hdj_free(void *p) { std::free(p); }

@@ -4,8 +4,8 @@ Professional DJ mixing software with a real-time C++ audio engine — two indepe
 with real time-stretching (tempo without pitch) and pitch-shifting (key without tempo), a
 central mixer, and (from Phase 5) an AI Smart Transition engine that drives the same mixer.
 
-**Current status: Phase 1 complete** — architecture, audio engine, two fully working decks,
-minimal mixer, professional UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
+**Current status: Phase 2 complete** — architecture, audio engine, two fully working decks,
+full DJ mixer with headphone cue and an automation scheduler, professional UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
 design, pipeline, engine choice, roadmap and risks, [docs/TESTING.md](docs/TESTING.md) for
 the acceptance-test status and [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for what is not
 there yet.
@@ -22,9 +22,13 @@ there yet.
   click-to-seek overview, scrollable detail waveform (RGB frequency colouring), jog wheel
   (visual platter + pitch bend), tempo fader ±8/16/50 %, **key lock** (Signalsmith Stretch),
   **key shift −12…+12 semitones**, pitch-bend buttons. Unity tempo is bit-exact.
-* **Mixer (Phase 1 part)**: channel faders, pre-fader meters, emergency CUT (3 ms de-click),
-  constant-power crossfader, master level, look-ahead safety limiter (−0.3 dBFS), master
-  meters with LIM/OVER lamps.
+* **Mixer**: per channel TRIM, 3-band isolator EQ (HI/MID/LOW, +6 dB to full KILL), one-knob
+  LPF/HPF filter, headphone CUE (pre-fader), channel fader with meter, emergency CUT, A/THRU/B
+  assign; crossfader with SMOOTH/LINEAR/SHARP curves; master level, look-ahead safety limiter
+  (−0.3 dBFS), LIM/OVER lamps; headphones LEVEL and CUE/MASTER blend, routed as split cue or to
+  outputs 3-4 of a multichannel interface.
+* **Automation scheduler** (for the AI transitions): sample-accurate parameter ramps inside
+  the audio thread; touching a control takes it over. Automated controls glow purple.
 * **System**: output-device selection, 44.1/48 kHz, latency, DSP load, status,
   diagnostics drawer with event log, keyboard shortcuts.
 * **Formats**: MP3, WAV, FLAC, AAC/M4A, OGG via the browser decoder; AIFF/AIFF-C via a built-in parser.
@@ -64,7 +68,7 @@ automatically by `dev`/`build`) to regenerate the TypeScript protocol.
 ## Tests
 
 ```bash
-./engine/build/hdj_tests engine/build/test-output   # 68 measured checks on rendered audio
+./engine/build/hdj_tests engine/build/test-output   # 106 measured checks on rendered audio
 cd app && npm test                                  # WASM integration tests
 cd app && npm run build && npm run e2e              # real browser end-to-end
 ```

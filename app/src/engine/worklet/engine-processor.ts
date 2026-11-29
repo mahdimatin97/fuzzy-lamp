@@ -8,6 +8,7 @@
 //  - Publishes telemetry (positions, meters, DSP load) ~30 times per second.
 
 import type { FromEngine, ProcessorOptions, ToEngine } from '../messages.ts';
+import type { HeadphoneRouting } from '../types.ts';
 import { TrackUpload, WasmEngine } from '../WasmEngine.ts';
 import { NUM_DECKS } from '../types.ts';
 import { PROTOCOL_VERSION } from '../protocol.generated.ts';
@@ -29,6 +30,7 @@ class EngineProcessor extends AudioWorkletProcessor {
   private overloads = 0;
   private frames = 0;
   private failed = false;
+  private headphones: HeadphoneRouting = 'off';
   private loadAvg = 0; // smoothed over ~1 s: the worklet clock may only have 1 ms resolution
 
   constructor(options: AudioWorkletNodeOptions) {
@@ -72,6 +74,22 @@ class EngineProcessor extends AudioWorkletProcessor {
         case 'telemetryRate':
           this.setTelemetryRate(msg.hz);
           break;
+        case 'routing':
+          this.headphones = msg.headphones;
+          break;
+        case 'automate': {
+          const base = msg.relative ? engine.frame : 0;
+          const k = msg.relative ? sampleRate : 1;
+          let accepted = 0;
+          for (const l of msg.lanes) {
+            if (engine.automate(l.param, l.channel, base + l.start * k, base + l.end * k, l.from, l.to, l.curve ?? 0)) accepted++;
+          }
+          this.post({ type: 'automated', requestId: msg.requestId ?? 0, accepted, rejected: msg.lanes.length - accepted, startFrame: base });
+          break;
+        }
+        case 'cancelAutomation':
+          engine.cancelAutomation(msg.param, msg.channel);
+          break;
         case 'load': {
           // A newer load for the same deck supersedes one still uploading.
           this.uploads = this.uploads.filter((u) => {
@@ -90,6 +108,31 @@ class EngineProcessor extends AudioWorkletProcessor {
       }
     } catch (err) {
       this.post({ type: 'error', message: String(err) });
+    }
+  }
+
+  /** Maps engine outputs (0/1 master, 2/3 headphones) to the device channels. */
+  private route(out: Float32Array[], n: number, engine: WasmEngine): void {
+    const mL = engine.output(0), mR = engine.output(1), pL = engine.output(2), pR = engine.output(3);
+    if (this.headphones === 'split' && out.length >= 2) {
+      // Split cue: master (mono) left, headphones (mono) right — for a single stereo headphone jack.
+      for (let i = 0; i < n; i++) {
+        out[0][i] = 0.5 * (mL[i] + mR[i]);
+        out[1][i] = 0.5 * (pL[i] + pR[i]);
+      }
+      for (let c = 2; c < out.length; c++) out[c].fill(0);
+      return;
+    }
+    out[0]?.set(mL.subarray(0, n));
+    out[1]?.set(mR.subarray(0, n));
+    if (out.length >= 4) {
+      if (this.headphones === 'multichannel') {
+        out[2].set(pL.subarray(0, n));
+        out[3].set(pR.subarray(0, n));
+      } else {
+        out[2].fill(0);
+        out[3].fill(0);
+      }
     }
   }
 
@@ -116,7 +159,7 @@ class EngineProcessor extends AudioWorkletProcessor {
       // 2. render
       const n = out[0]?.length ?? 128;
       engine.render(n);
-      for (let c = 0; c < out.length; c++) out[c].set(engine.output(c).subarray(0, n));
+      this.route(out, n, engine);
       this.frames += n;
     } catch (err) {
       this.failed = true;

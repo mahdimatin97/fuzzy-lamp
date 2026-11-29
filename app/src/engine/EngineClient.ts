@@ -6,7 +6,7 @@ import workletUrl from './worklet/engine-processor.ts?worker&url';
 import AnalysisWorker from '../analysis/analysis.worker.ts?worker';
 import { DeckCommand, MixerCommand } from './protocol.generated.ts';
 import type { FromEngine, ToEngine } from './messages.ts';
-import { NUM_DECKS, emptyDeck, type EngineTelemetry } from './types.ts';
+import { NUM_DECKS, emptyDeck, type AutomationLane, type EngineTelemetry, type HeadphoneRouting } from './types.ts';
 import { createStore } from '../state/store.ts';
 import { decodeAudioFile } from '../audio/decode.ts';
 import { readMetadata, type TrackMeta } from '../audio/metadata.ts';
@@ -39,6 +39,8 @@ export interface EngineState {
   sinkSupported: boolean;
   devices: OutputDevice[];
   memoryBytes: number;
+  headphones: HeadphoneRouting;
+  maxOutputChannels: number;
   telemetry: EngineTelemetry;
   telemetryAt: number; // performance.now() when telemetry arrived
   decks: DeckInfo[];
@@ -58,6 +60,16 @@ const emptyTelemetry = (): EngineTelemetry => ({
     channelMute: new Array(NUM_DECKS).fill(false),
     crossfader: 0,
     masterLevel: 0.8,
+    trim: new Array(NUM_DECKS).fill(0),
+    eq: Array.from({ length: NUM_DECKS }, () => [0, 0, 0] as [number, number, number]),
+    filter: new Array(NUM_DECKS).fill(0),
+    cue: new Array(NUM_DECKS).fill(false),
+    assign: Array.from({ length: NUM_DECKS }, (_, i) => (i === 0 ? 0 : i === 1 ? 2 : 1)),
+    crossfaderCurve: 0,
+    headphoneLevel: 0.8,
+    cueMix: 0,
+    phonesPeak: [0, 0],
+    automated: new Array(NUM_DECKS).fill(0),
   },
   dsp: { load: 0, peakLoad: 0, overloads: 0 },
 });
@@ -78,6 +90,8 @@ export class EngineClient {
     sinkSupported: false,
     devices: [],
     memoryBytes: 0,
+    headphones: 'off',
+    maxOutputChannels: 2,
     telemetry: emptyTelemetry(),
     telemetryAt: 0,
     decks: Array.from({ length: NUM_DECKS }, emptyDeckInfo),
@@ -92,6 +106,8 @@ export class EngineClient {
   private analysisWaiters = new Map<number, (w: WaveformData) => void>();
   private loadResolvers = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
   private nextLoadId = 1;
+  private nextAutomationId = 1;
+  private automationWaiters = new Map<number, (r: { accepted: number; rejected: number; startFrame: number }) => void>();
 
   // ------------------------------------------------------------------ lifecycle
 
@@ -106,7 +122,7 @@ export class EngineClient {
       const node = new AudioWorkletNode(ctx, 'hdj-engine', {
         numberOfInputs: 0,
         numberOfOutputs: 1,
-        outputChannelCount: [2],
+        outputChannelCount: [4], // 0/1 master, 2/3 headphones (routed per setHeadphoneRouting)
         processorOptions: { wasmBytes: this.wasmBytes.slice(0) },
       });
       this.node = node;
@@ -120,10 +136,16 @@ export class EngineClient {
         };
       });
       node.onprocessorerror = () => this.fail('audio processor crashed');
+      // Discrete: extra engine channels are dropped (not down-mixed into the master) unless a
+      // multichannel device is selected for the headphone bus.
+      ctx.destination.channelInterpretation = 'discrete';
+      ctx.destination.channelCount = 2;
       node.connect(ctx.destination);
       if (ctx.state !== 'running') await ctx.resume();
       await ready;
       ctx.onstatechange = () => this.updateContextInfo();
+      this.store.set({ maxOutputChannels: ctx.destination.maxChannelCount });
+      this.applyRouting(this.store.get().headphones);
       if (this.store.get().sinkId && ctx.setSinkId) await ctx.setSinkId(this.store.get().sinkId).catch(() => {});
       this.updateContextInfo();
       this.log('info', `engine running at ${ctx.sampleRate} Hz (base latency ${(ctx.baseLatency * 1000).toFixed(1)} ms)`);
@@ -183,8 +205,18 @@ export class EngineClient {
       this.setChannelFader(ch, mixer.channelFader[ch]);
       this.setChannelMute(ch, mixer.channelMute[ch]);
     }
+    for (let ch = 0; ch < NUM_DECKS; ch++) {
+      this.setTrim(ch, mixer.trim[ch]);
+      mixer.eq[ch].forEach((db, band) => this.setEq(ch, band as 0 | 1 | 2, db));
+      this.setFilter(ch, mixer.filter[ch]);
+      this.setCue(ch, mixer.cue[ch]);
+      this.setAssign(ch, mixer.assign[ch]);
+    }
     this.setCrossfader(mixer.crossfader);
+    this.setCrossfaderCurve(mixer.crossfaderCurve);
     this.setMasterLevel(mixer.masterLevel);
+    this.setHeadphoneLevel(mixer.headphoneLevel);
+    this.setCueMix(mixer.cueMix);
     await Promise.all(
       snapshot.map(async ({ d, file }, deck) => {
         if (!file) return;
@@ -252,6 +284,10 @@ export class EngineClient {
         this.patchDeck(msg.deck, (d) =>
           d.loadId === msg.loadId && d.loading ? { loading: { ...d.loading, stage: 'uploading', progress: msg.progress } } : {},
         );
+        break;
+      case 'automated':
+        this.automationWaiters.get(msg.requestId)?.(msg);
+        this.automationWaiters.delete(msg.requestId);
         break;
       case 'loaded':
         this.loadResolvers.get(msg.loadId)?.resolve();
@@ -364,6 +400,61 @@ export class EngineClient {
   setChannelMute(ch: number, muted: boolean) { this.mixer(MixerCommand.ChannelMute, ch, muted ? 1 : 0); }
   setCrossfader(pos: number) { this.mixer(MixerCommand.Crossfader, 0, pos); }
   setMasterLevel(pos: number) { this.mixer(MixerCommand.MasterLevel, 0, pos); }
+  setTrim(ch: number, db: number) { this.mixer(MixerCommand.Trim, ch, db); }
+  setEq(ch: number, band: 0 | 1 | 2, db: number) {
+    this.mixer([MixerCommand.EqLow, MixerCommand.EqMid, MixerCommand.EqHigh][band], ch, db);
+  }
+  setFilter(ch: number, x: number) { this.mixer(MixerCommand.Filter, ch, x); }
+  setCue(ch: number, on: boolean) { this.mixer(MixerCommand.Cue, ch, on ? 1 : 0); }
+  setAssign(ch: number, side: number) { this.mixer(MixerCommand.Assign, ch, side); }
+  setCrossfaderCurve(curve: number) { this.mixer(MixerCommand.CrossfaderCurve, 0, curve); }
+  setHeadphoneLevel(pos: number) { this.mixer(MixerCommand.HeadphoneLevel, 0, pos); }
+  setCueMix(x: number) { this.mixer(MixerCommand.CueMix, 0, x); }
+
+  // ------------------------------------------------------------------ headphones
+
+  /**
+   * Headphone (cue) output routing:
+   *  - 'off'          master on outputs 1/2 only
+   *  - 'split'        master (mono) on the left, headphones (mono) on the right
+   *  - 'multichannel' master on outputs 1/2, headphones on outputs 3/4 (4+ channel interface)
+   */
+  setHeadphoneRouting(mode: HeadphoneRouting): void {
+    if (mode === 'multichannel' && this.store.get().maxOutputChannels < 4) {
+      this.log('warn', 'the selected output has fewer than 4 channels; use split cue or a multichannel interface');
+      return;
+    }
+    this.store.set({ headphones: mode });
+    this.applyRouting(mode);
+    this.log('info', `headphone routing: ${mode}`);
+  }
+
+  private applyRouting(mode: HeadphoneRouting): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    ctx.destination.channelCount = mode === 'multichannel' ? Math.min(4, ctx.destination.maxChannelCount) : 2;
+    this.send({ type: 'routing', headphones: mode });
+  }
+
+  // ------------------------------------------------------------------ automation
+
+  /**
+   * Schedules mixer automation inside the audio thread. Lane times are seconds from the moment
+   * the engine receives the request. This is the interface the Smart Transition engine uses;
+   * touching a control manually cancels its lanes (manual takeover).
+   */
+  automate(lanes: AutomationLane[]): Promise<{ accepted: number; rejected: number; startFrame: number }> {
+    const requestId = this.nextAutomationId++;
+    return new Promise((resolve) => {
+      this.automationWaiters.set(requestId, resolve);
+      this.send({ type: 'automate', lanes, relative: true, requestId });
+    });
+  }
+
+  /** param < 0 cancels all automation; 0 = all params of a channel. */
+  cancelAutomation(param = -1, channel = 0): void {
+    this.send({ type: 'cancelAutomation', param, channel });
+  }
 
   /** Position extrapolated to "now" from the last telemetry, for smooth 60 fps visuals. */
   livePosition(deck: number): number {

@@ -1,11 +1,9 @@
-# Technical limitations (current: Phase 1)
+# Technical limitations (current: Phase 2)
 
 Honest list of what the software does **not** do yet, or does with known constraints.
 
 ## Not implemented yet (by phase)
 
-* **Phase 2** — trim/gain knob, 3-band EQ, channel filters, crossfader curve selection,
-  headphone cue bus. Engine outputs 4 channels; channels 2/3 (cue) are silent until then.
 * **Phase 4** — BPM detection, beat grid, Sync, beat loops, quantize. The BPM readout only
   shows a value when the file has a BPM tag (shown × current tempo); otherwise "—".
 * **Phase 5/6** — Smart DJ (AI) mode, Smart Switch, transitions, key detection, Camelot,
@@ -15,6 +13,17 @@ Honest list of what the software does **not** do yet, or does with known constra
   imported in the current session only.
 
 ## Known constraints
+
+* **EQ phase**: the isolator EQ is always in the signal path. With all bands at 0 dB it is an
+  all-pass (level-flat within 0.1 dB, but phase-shifted around 250 Hz / 2.5 kHz), like
+  hardware DJ-mixer isolators, so the master is no longer sample-identical to the file even
+  at unity tempo. Bypassing it when flat would cause an audible notch the moment a knob moves.
+* **Headphone output**: needs either one stereo output in *split* mode (master mono left,
+  cue mono right, with a Y-splitter) or a 4+ channel interface (*3-4* mode). Sending the cue to
+  a second, separate audio device is not supported (two clocks would drift).
+* **Automation** has no UI of its own yet; it is driven by `EngineClient.automate()` and will
+  be used by the Smart Transition engine in Phase 5. Mixer parameters only (deck tempo
+  automation arrives with Sync in Phase 4/5).
 
 * **Pitch accuracy of Signalsmith Stretch on pure tones**: measured on isolated sine waves,
   key shifts are within ±10 cents (mean ≈ 2.5 cents; the worst cases are low pure tones).

@@ -69,12 +69,17 @@ for each deck:
      ├─ discontinuities (hot cue jump, loop-out, voice switch) → crossfade between two voice slots
      ├─ loop wraps → 128-frame raised-cosine splice inside the track reader
      └─ start/stop → 4 ms de-click envelope
+Automation::evaluate (every 32 frames while lanes exist) → writes mixer parameters
 Mixer::process
-   ├─ channel strip: pre-fader peak meter → fader (audio taper) → emergency-cut ramp (3 ms)
-   │                 → constant-power crossfader gain              [+ trim/EQ/filter in Phase 2]
+   ├─ channel strip: TRIM → 3-band isolator EQ (LR4 crossovers, kills) → DJ FILTER (TPT SVF)
+   │                 → pre-fader meter ─┬─ CUE on → headphone bus
+   │                                    └─ fader (audio taper) → CUT ramp (3 ms) → crossfader gain
+   │                                       (curve smooth/linear/sharp, assign A/THRU/B)
    ├─ sum → master gain (smoothed) → over-detection
-   └─ look-ahead brick-wall limiter (1.5 ms, ceiling −0.3 dBFS) → master peak meter
-outputs: ch 0/1 master, ch 2/3 headphone cue bus (Phase 2)
+   ├─ look-ahead brick-wall limiter (1.5 ms, ceiling −0.3 dBFS) → master peak meter
+   └─ headphones = cue bus ↔ master blend → level → own limiter → phones meter
+outputs: ch 0/1 master, ch 2/3 headphones; the worklet routes them: off / split cue
+         (master mono L, phones mono R) / outputs 3-4 of a multichannel interface
 ```
 
 ### Tempo, pitch and key are three different things
@@ -135,6 +140,8 @@ the top bar). That is fine for mixing; sub-5 ms latency for scratching needs the
 There is exactly **one** engine, **one** mixer and **one** command protocol.
 
 * Manual mode: UI controls → `EngineClient` → protocol commands → engine parameters.
+* The automation scheduler exists since Phase 2 (`engine/include/hdj/Automation.h`,
+  `EngineClient.automate()`), verified by an automated bass-swap test and a browser test.
 * AI mode (Phase 5): the Smart Transition engine plans a transition as a **timeline of
   parameter automation** (beat-aligned sample times: crossfader curve, channel faders, EQ
   bass swap, filter sweep, FX sends, tempo ramps). The plan is sent to the engine and
@@ -156,8 +163,8 @@ There is exactly **one** engine, **one** mixer and **one** command protocol.
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Architecture, C++ engine core, WASM/AudioWorklet host, two independent decks (transport, CDJ cue, 8 hot cues, loops, tempo + key via Signalsmith, key lock, pitch bend, jog), minimal mixer (channel faders, emergency cut, constant-power crossfader, master, safety limiter, meters), waveform overview/detail, track tray, device/sample-rate selection, diagnostics, tests | **Done** |
-| 2 | Mixer: trim/gain, 3-band isolator EQ with kills, per-channel HPF/LPF filter, crossfader curves + assign, headphone cue bus (split cue / multi-channel device / second sink), smoother metering (RMS + peak), automation scheduler | Next |
-| 3 | Tempo/pitch refinement: ±range limits 60–200 BPM, nudge/jog scratching mode, quality presets, key-lock modes, transpose UI, CPU budget per deck | |
+| 2 | Mixer: trim/gain, 3-band isolator EQ (LR4, 250 Hz / 2.5 kHz) with kills, one-knob LPF/HPF filter, crossfader curves (smooth/linear/sharp) + A/THRU/B assign, headphone cue bus (PFL, cue/master blend, level, split-cue or outputs 3-4), sample-accurate automation scheduler with manual takeover | **Done** |
+| 3 | Tempo/pitch refinement (next): ±range limits 60–200 BPM, nudge/jog scratching mode, quality presets, key-lock modes, transpose UI, CPU budget per deck | |
 | 4 | BPM detection, beat tracking, beat grid editing, quantize, beat loops, Sync (tempo + phase) with master deck | |
 | 5 | Smart Transition engine: planner, 10 transition styles, beat-aligned durations, preview (pre-listen in the cue bus), Smart Switch, Manual Switch, automation levels | |
 | 6 | Key detection + Camelot compatibility, phrase/section detection, energy analysis, recommendation scoring, confidence | |

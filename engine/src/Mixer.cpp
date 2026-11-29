@@ -64,10 +64,15 @@ void LookaheadLimiter::process(float *l, float *r, int n) {
 
 void ChannelStrip::prepare(double sampleRate) {
     gain_.prepare(sampleRate, 0.008);
+    trim_.prepare(sampleRate, 0.01);
     xf_.prepare(sampleRate, 0.004);
     mute_.setLength(int(0.003 * sampleRate));
+    eq_.prepare(sampleRate);
+    filter_.prepare(sampleRate);
     setFader(faderPos_);
+    setTrim(trimDb_);
     gain_.snap(gain_.target());
+    trim_.snap(trim_.target());
     mute_.snap(muted_ ? 0.0f : 1.0f);
 }
 
@@ -76,15 +81,32 @@ void ChannelStrip::setFader(float position) {
     gain_.setTarget(faderPos_ * faderPos_);  // audio taper: 50% travel ~ -12 dB
 }
 
+void ChannelStrip::setTrim(float db) {
+    trimDb_ = std::clamp(db, -24.0f, 12.0f);
+    trim_.setTarget(dbToGain(trimDb_));
+}
+
 void ChannelStrip::setMute(bool muted) {
     muted_ = muted;
     mute_.rampTo(muted ? 0.0f : 1.0f);
 }
 
-void ChannelStrip::process(float *l, float *r, int n, float xfGain) {
+void ChannelStrip::processPreFader(float *l, float *r, int n) {
+    if (!(trim_.settled() && trim_.current() == 1.0f)) {
+        for (int i = 0; i < n; ++i) {
+            const float g = trim_.next();
+            l[i] *= g;
+            r[i] *= g;
+        }
+    }
+    eq_.process(l, r, n);
+    filter_.process(l, r, n);
+    for (int i = 0; i < n; ++i) meter_.push(l[i], r[i]);
+}
+
+void ChannelStrip::processPostFader(float *l, float *r, int n, float xfGain) {
     xf_.setTarget(xfGain);
     for (int i = 0; i < n; ++i) {
-        meter_.push(l[i], r[i]);
         const float g = gain_.next() * mute_.next() * xf_.next();
         l[i] *= g;
         r[i] *= g;
@@ -94,11 +116,21 @@ void ChannelStrip::process(float *l, float *r, int n, float xfGain) {
 // ------------------------------------------------------------------ mixer
 
 void Mixer::prepare(double sampleRate) {
-    for (auto &c : channels_) c.prepare(sampleRate);
+    for (int d = 0; d < kNumDecks; ++d) {
+        channels_[d].setAssign(d == 0 ? Assign::A : d == 1 ? Assign::B : Assign::Thru);
+        channels_[d].prepare(sampleRate);
+    }
     master_.prepare(sampleRate, 0.01);
+    phones_.prepare(sampleRate, 0.01);
+    cueMix_.prepare(sampleRate, 0.01);
     setMasterLevel(masterPos_);
+    setHeadphoneLevel(phonesPos_);
+    setCueMix(cueMixPos_);
     master_.snap(master_.target());
+    phones_.snap(phones_.target());
+    cueMix_.snap(cueMix_.target());
     limiter_.prepare(sampleRate);
+    phonesLimiter_.prepare(sampleRate);
 }
 
 void Mixer::setCrossfader(float position) { xfPos_ = std::clamp(position, -1.0f, 1.0f); }
@@ -109,15 +141,45 @@ void Mixer::setMasterLevel(float position) {
     master_.setTarget(x * x);  // 0.8 -> 0 dB, 1.0 -> +3.9 dB
 }
 
-void Mixer::process(float *const *deckL, float *const *deckR, float *outL, float *outR, int n) {
-    // Constant-power crossfader: both channels at -3 dB in the centre.
-    const float x = (xfPos_ + 1.0f) * 0.5f;
-    const float xfGain[2] = {std::cos(x * float(M_PI) * 0.5f), std::sin(x * float(M_PI) * 0.5f)};
+void Mixer::setHeadphoneLevel(float position) {
+    phonesPos_ = std::clamp(position, 0.0f, 1.0f);
+    const float x = phonesPos_ / 0.8f;
+    phones_.setTarget(x * x);
+}
 
+void Mixer::setCueMix(float x) {
+    cueMixPos_ = std::clamp(x, 0.0f, 1.0f);
+    cueMix_.setTarget(cueMixPos_);
+}
+
+float Mixer::crossfaderGain(Assign side) const {
+    if (side == Assign::Thru) return 1.0f;
+    const float x = (xfPos_ + 1.0f) * 0.5f;    // 0 = full A, 1 = full B
+    const float t = side == Assign::A ? x : 1.0f - x;  // travel towards the other side
+    switch (curve_) {
+        case CrossfaderCurve::Smooth: return std::cos(t * float(M_PI) * 0.5f);  // constant power
+        case CrossfaderCurve::Linear: return 1.0f - t;                          // -6 dB in centre
+        case CrossfaderCurve::Sharp: return std::clamp((1.0f - t) / 0.04f, 0.0f, 1.0f);  // cut / scratch
+    }
+    return 1.0f;
+}
+
+void Mixer::process(float *const *deckL, float *const *deckR, float *outL, float *outR, float *phonesL,
+                    float *phonesR, int n) {
     std::fill(outL, outL + n, 0.0f);
     std::fill(outR, outR + n, 0.0f);
+    std::fill(cueL_, cueL_ + n, 0.0f);
+    std::fill(cueR_, cueR_ + n, 0.0f);
     for (int d = 0; d < kNumDecks; ++d) {
-        channels_[d].process(deckL[d], deckR[d], n, xfGain[d < 2 ? d : 1]);
+        ChannelStrip &ch = channels_[d];
+        ch.processPreFader(deckL[d], deckR[d], n);
+        if (ch.cue()) {
+            for (int i = 0; i < n; ++i) {
+                cueL_[i] += deckL[d][i];
+                cueR_[i] += deckR[d][i];
+            }
+        }
+        ch.processPostFader(deckL[d], deckR[d], n, crossfaderGain(ch.assign()));
         for (int i = 0; i < n; ++i) {
             outL[i] += deckL[d][i];
             outR[i] += deckR[d][i];
@@ -131,6 +193,15 @@ void Mixer::process(float *const *deckL, float *const *deckR, float *outL, float
     }
     limiter_.process(outL, outR, n);
     for (int i = 0; i < n; ++i) masterMeter_.push(outL[i], outR[i]);
+
+    // Headphones: blend of the cue bus and the (limited) master, then level and its own limiter.
+    for (int i = 0; i < n; ++i) {
+        const float m = cueMix_.next(), g = phones_.next();
+        phonesL[i] = (cueL_[i] * (1.0f - m) + outL[i] * m) * g;
+        phonesR[i] = (cueR_[i] * (1.0f - m) + outR[i] * m) * g;
+    }
+    phonesLimiter_.process(phonesL, phonesR, n);
+    for (int i = 0; i < n; ++i) phonesMeter_.push(phonesL[i], phonesR[i]);
 }
 
 }  // namespace hdj

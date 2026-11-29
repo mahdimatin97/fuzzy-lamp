@@ -6,7 +6,7 @@
 // drift from the C++ side. Format: X(Name, id) followed by an optional /* args */ comment.
 #pragma once
 
-#define HDJ_PROTOCOL_VERSION 1
+#define HDJ_PROTOCOL_VERSION 2
 
 // hdj_deck_command(engine, deck, cmd, a, b, c)
 #define HDJ_DECK_COMMANDS(X)                                                  \
@@ -32,12 +32,24 @@
     X(Unload, 20)       /* */
 
 // hdj_mixer_command(engine, cmd, channel, value)
+// Continuous parameters (marked [auto]) can also be automated with hdj_automation_add using
+// the same id and value units; a manual command on a parameter cancels its automation.
 #define HDJ_MIXER_COMMANDS(X)                                                 \
-    X(ChannelFader, 1)  /* channel, value 0..1 */                             \
+    X(ChannelFader, 1)  /* [auto] channel, value 0..1 */                      \
     X(ChannelMute, 2)   /* channel, value 0/1 (emergency cut) */              \
-    X(Crossfader, 3)    /* value -1..1 */                                     \
-    X(MasterLevel, 4)   /* value 0..1 (0.8 = unity) */                        \
-    X(ResetMeters, 5)   /* */
+    X(Crossfader, 3)    /* [auto] value -1..1 */                              \
+    X(MasterLevel, 4)   /* [auto] value 0..1 (0.8 = unity) */                 \
+    X(ResetMeters, 5)   /* */                                                 \
+    X(Trim, 6)          /* [auto] channel, dB -24..+12 */                     \
+    X(EqLow, 7)         /* [auto] channel, dB (<= -26 = kill) .. +6 */        \
+    X(EqMid, 8)         /* [auto] channel, dB (<= -26 = kill) .. +6 */        \
+    X(EqHigh, 9)        /* [auto] channel, dB (<= -26 = kill) .. +6 */        \
+    X(Filter, 10)       /* [auto] channel, -1 low-pass .. 0 off .. +1 high-pass */ \
+    X(Cue, 11)          /* channel, 0/1 headphone pre-fader listen (PFL) */   \
+    X(CrossfaderCurve, 12) /* value 0 smooth, 1 linear, 2 sharp (scratch) */  \
+    X(Assign, 13)       /* channel, value 0 = side A, 1 = THRU, 2 = side B */ \
+    X(HeadphoneLevel, 14) /* [auto] value 0..1 (0.8 = unity) */               \
+    X(CueMix, 15)       /* [auto] value 0 = cue only .. 1 = master only */
 
 // hdj_deck_query(engine, deck, what, index)
 #define HDJ_DECK_QUERIES(X)                                                   \
@@ -68,7 +80,21 @@
     X(ChannelFader, 7)                                                        \
     X(ChannelMute, 8)                                                         \
     X(Crossfader, 9)                                                          \
-    X(MasterLevel, 10)
+    X(MasterLevel, 10)                                                        \
+    X(Trim, 11)                                                               \
+    X(EqLow, 12)                                                              \
+    X(EqMid, 13)                                                              \
+    X(EqHigh, 14)                                                             \
+    X(Filter, 15)                                                             \
+    X(Cue, 16)                                                                \
+    X(Assign, 17)                                                             \
+    X(CrossfaderCurve, 18)                                                    \
+    X(HeadphoneLevel, 19)                                                     \
+    X(CueMix, 20)                                                             \
+    X(EngineFrame, 21)  /* frames rendered since start (automation clock) */  \
+    X(PhonesPeakL, 22)  /* headphone bus peak since ResetMeters */            \
+    X(PhonesPeakR, 23)                                                        \
+    X(Automated, 24)    /* channel -> bitmask (1 << command id) of params under automation (global params report on every channel) */
 
 namespace hdj::protocol {
 #define HDJ_ENUM_ENTRY(name, id) name = id,

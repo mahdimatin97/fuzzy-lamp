@@ -129,7 +129,40 @@ try {
   check(t.decks[0].loopActive && t.decks[0].position >= t.decks[0].loopStart && t.decks[0].position <= t.decks[0].loopEnd,
     `deck A looping ${t.decks[0].loopStart.toFixed(2)}–${t.decks[0].loopEnd.toFixed(2)} s`);
 
+  // ---- Phase 2: mixer
+  const chA = page.locator('.channel[data-channel=A]');
+  await chA.getByRole('button', { name: 'Kill LOW A' }).click();
+  const hiA = chA.getByRole('slider', { name: 'HI' });
+  await hiA.focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  const filterB = page.locator('.channel[data-channel=B]').getByRole('slider', { name: 'FILTER' });
+  await filterB.focus();
+  for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowLeft');
+  await page.locator('.channel[data-channel=B]').getByRole('button', { name: /CUE/ }).click();
+  await page.getByRole('radio', { name: 'SHARP' }).click();
+  await page.getByRole('combobox', { name: 'Headphone output routing' }).selectOption('split');
+  await page.waitForTimeout(400);
+  t = await tel();
+  check(t.mixer.eq[0][0] <= -26, `deck A LOW killed (${t.mixer.eq[0][0]} dB)`);
+  check(t.mixer.eq[0][2] < -2, `deck A HI cut to ${t.mixer.eq[0][2].toFixed(1)} dB`);
+  check(t.mixer.filter[1] < -0.5, `deck B low-pass filter at ${t.mixer.filter[1].toFixed(2)}`);
+  check(t.mixer.cue[1] && Math.max(...t.mixer.phonesPeak) > 0.01, `deck B in headphones (phones peak ${Math.max(...t.mixer.phonesPeak).toFixed(2)})`);
+  check(t.mixer.crossfaderCurve === 2, 'crossfader curve SHARP');
+  check((await page.evaluate(() => window.hdj.store.get().headphones)) === 'split', 'headphone routing: split cue');
+
+  // automation (the Phase 5 transition engine's interface): crossfader A -> B over 2 s
+  const res = await page.evaluate(() => window.hdj.automate([{ param: 3, channel: 0, start: 0.1, end: 2.1, from: -1, to: 1, curve: 1 }]));
+  check(res.accepted === 1, 'automation lane accepted');
+  await page.waitForTimeout(1100);
+  t = await tel();
+  const mid = t.mixer.crossfader;
+  check(mid > -0.6 && mid < 0.6 && (t.mixer.automated[0] & (1 << 3)) !== 0, `crossfader under automation mid-way (${mid.toFixed(2)})`);
   await page.screenshot({ path: join(out, '1-console-playing.png') });
+  await page.waitForTimeout(1400);
+  t = await tel();
+  check(t.mixer.crossfader > 0.99 && (t.mixer.automated[0] & (1 << 3)) === 0, `automation finished at B (${t.mixer.crossfader.toFixed(2)})`);
+  const uiXf = await page.getByRole('slider', { name: 'Crossfader' }).getAttribute('aria-valuenow');
+  check(Number(uiXf) > 0.99, `crossfader control adopted the automated end value (${uiXf})`);
 
   // emergency cut on B
   await page.locator('.btn-cut').nth(1).click();

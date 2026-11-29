@@ -31,6 +31,14 @@ double hdj_deck_query(void *engine, int deck, int what, int index);
 void hdj_mixer_command(void *engine, int cmd, int channel, double value);
 double hdj_mixer_query(void *engine, int what, int channel);
 
+// Automation (see Automation.h): param = automatable MixerCommand id, frames on the engine
+// clock (hdj_engine_frame). curve: 0 linear, 1 S-curve, 2 step. Returns 1 when scheduled.
+int hdj_automation_add(void *engine, int param, int channel, double startFrame, double endFrame, double v0,
+                       double v1, int curve);
+// param < 0 cancels everything; param 0 cancels all params of `channel` (and globals).
+void hdj_automation_cancel(void *engine, int param, int channel);
+double hdj_engine_frame(void *engine);
+
 // Generic scratch allocation for hosts (e.g. passing arrays).
 void *hdj_alloc(int bytes);
 void hdj_free(void *p);
