@@ -34,6 +34,7 @@ export interface UiState {
   cueMix: number;
   files: ImportedFile[];
   settingsOpen: boolean;
+  bottomExpanded: boolean;
   jogMode: ('vinyl' | 'nudge')[];
   trackBpm: (number | null)[]; // original BPM of the loaded track (mirror of the engine beat grid)
   bpmSource: ('auto' | 'tag' | 'tap' | 'edit' | null)[];
@@ -62,6 +63,7 @@ export const ui = createStore<UiState>({
   cueMix: 0,
   files: [],
   settingsOpen: false,
+  bottomExpanded: false,
   jogMode: ['vinyl', 'vinyl'],
   trackBpm: [null, null],
   bpmSource: [null, null],
@@ -235,10 +237,18 @@ export const actions = {
     ui.set((s) => ({ files: [...files.map((file) => ({ id: id++, file, addedAt: Date.now() })), ...s.files] }));
   },
   async load(deck: number, file: File) {
-    if (!ui.get().files.some((f) => f.file === file)) actions.importFiles([file]);
+    hooks.onFileLoaded?.(file);
     await engine.loadFile(deck, file).catch(() => {});
   },
+  /** Loads a library track (by id) onto a deck. */
+  async loadTrack(deck: number, id: string) {
+    const file = await hooks.fileForTrack?.(id);
+    if (file) await actions.load(deck, file);
+  },
 };
+
+/** Late-bound hooks provided by the library (avoids an import cycle). */
+export const hooks: { onFileLoaded?: (file: File) => void; fileForTrack?: (id: string) => Promise<File | null> } = {};
 
 // Shift state for "shift + pad = delete" gestures
 export const modifiers = { shift: false };

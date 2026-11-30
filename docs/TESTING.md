@@ -5,7 +5,7 @@ Three layers, all runnable headless (no sound card needed):
 | Layer | Command | What it proves |
 |---|---|---|
 | Native engine acceptance tests (184 checks) | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
-| WASM + analysis tests | `cd app && npm test` | The exact `hdj-engine.wasm` shipped to the browser, driven through the same `WasmEngine`/`TrackUpload` code as the AudioWorklet, in 128-frame quanta. |
+| WASM, analysis, transition and library tests | `cd app && npm test` | The exact `hdj-engine.wasm` shipped to the browser, driven through the same `WasmEngine`/`TrackUpload` code as the AudioWorklet, in 128-frame quanta. |
 | Browser end-to-end | `cd app && npm run build && npm run e2e` | Real Chromium + AudioWorklet: power on, import files through the UI, load decks, press PLAY/CUE/hot cue/loop/CUT buttons, move faders; asserts on live engine telemetry; saves screenshots to `app/tests/e2e/out/`. Needs Playwright (`npm i -D playwright` if not installed globally). |
 
 Stem separation (real Demucs): `stems/.venv/bin/python stems/test_separation.py` separates a
@@ -78,3 +78,12 @@ exact period (correlation > 0.98), beat repeat decays, release is click-free; no
 silent deck; FX low-pass > 20 dB cut; distortion harmonics; transient shaper soft/punch;
 stems: vocal mute, acapella, click-free mix→stems switch; planner vocal swap on the middle
 downbeat; browser: reverb/roll through the UI, real separation, stem mute and solo.
+
+Phase 8 checks (`app/tests/library.test.ts`, IndexedDB via fake-indexeddb): import + background
+analysis, duplicate import skipped, persistence across a new library instance with no
+re-analysis, stored audio file retrievable, playlists (create, add, reorder, rename, export
+M3U), history + play counts + CSV, removing a track updates playlists, search syntax, sorting,
+compatibility scores. Browser e2e: import into the library with background analysis, search,
+loading from the library reuses the cached analysis, history recorded, then a full page reload
+keeps tracks, analysis, playlist, history and settings, and a stored file loads onto a deck
+again with its saved (tap-edited) grid.

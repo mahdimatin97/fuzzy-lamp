@@ -4,13 +4,15 @@ Professional DJ mixing software with a real-time C++ audio engine — two indepe
 with real time-stretching (tempo without pitch) and pitch-shifting (key without tempo), a
 central mixer, and (from Phase 5) an AI Smart Transition engine that drives the same mixer.
 
-**Current status: Phase 7 complete** — architecture, audio engine, two fully working decks,
+**Current status: Phase 8 complete** — architecture, audio engine, two fully working decks,
 full DJ mixer with headphone cue and an automation scheduler, professional UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
 design, pipeline, engine choice, roadmap and risks, [docs/TESTING.md](docs/TESTING.md) for
 the acceptance-test status and [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for what is not
 there yet.
 
 ![console](docs/images/console.png)
+
+![library](docs/images/library.png)
 
 ## What works now (Phase 1)
 
@@ -37,6 +39,12 @@ there yet.
 * **Track analysis**: key detection (Camelot, with tuning), energy level 1–10, and song structure
   (intro, verse, chorus, breakdown, build-up, drop, outro) drawn as a coloured strip on the
   waveforms, with the current section on each deck.
+* **Library** (bottom tab LIBRARY, ▴ to expand): import files or add a folder; every track is
+  analysed once in the background (BPM, key, energy, structure) and everything — tracks,
+  analysis, playlists, play history, settings — is kept in the browser across restarts. Search
+  with `bpm:120-128 key:8A energy:6+`, sort any column, keys coloured by harmonic match to the
+  track on air, *Compatible with A/B* views, 30-second headphone pre-listen, playlists with M3U
+  export, history with CSV export. Double-click or drag a row onto a deck to load it.
 * **Effects** (bottom tab FX & STEMS): per-deck beat-synced FX unit — Echo, Reverb, Delay,
   Flanger, Phaser, Beat Repeat, Roll, Noise, Filter, Distortion, Transient shaper — with ON,
   WET, PARAM and BEATS; echo/delay/reverb tails ring on after OFF.
@@ -53,7 +61,7 @@ there yet.
   the audio thread; touching a control takes it over. Automated controls glow purple.
 * **System**: output-device selection, 44.1/48 kHz, latency, DSP load, status,
   diagnostics drawer with event log, keyboard shortcuts.
-* **Formats**: MP3, WAV, FLAC, AAC/M4A, OGG via the browser decoder; AIFF/AIFF-C via a built-in parser.
+* **Formats** (library, decks): MP3, WAV, FLAC, AAC/M4A, OGG via the browser decoder; AIFF/AIFF-C via a built-in parser.
 
 ## Quick start
 
@@ -122,6 +130,8 @@ app/                    React + TypeScript application (Vite)
   src/engine/           EngineClient, AudioWorklet processor, WASM wrapper, generated protocol
   src/analysis/         analysis Web Worker (waveforms; BPM/key in later phases)
   src/audio/            decoding (incl. AIFF) and tag reading
+  src/library/           IndexedDB library: tracks, analysis, playlists, history, settings
+  src/ai/               transition planner, Camelot, Smart DJ controller, preview worker
   src/ui/, src/state/   interface
   tests/                WASM integration tests, browser e2e
 stems/                  stem separation service (Python, Demucs) + separation test

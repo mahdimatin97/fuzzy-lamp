@@ -485,3 +485,34 @@ kbd { font-family: var(--mono); background: var(--panel-3); border: 1px solid va
 .stem-msg { font-size: 10px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stem-msg.err { color: var(--bad); }
 .svc-url { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 3px; font-family: var(--mono); font-size: 10px; width: 180px; }
+
+/* ---------------------------------------------------------------- Phase 8: library */
+.library { display: grid; grid-template-columns: 170px minmax(0, 1fr); flex: 1; min-height: 0; }
+.library.is-dragover { outline: 2px dashed var(--a); outline-offset: -4px; }
+.lib-side { display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; border-right: 1px solid var(--line-soft); overflow: auto; }
+.lib-side button { text-align: left; background: none; border: none; color: var(--text-dim); font-size: 11px; padding: 3px 6px; border-radius: 3px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-side button:hover { background: var(--panel-2); color: var(--text); }
+.lib-side button.is-on { background: var(--panel-3); color: var(--text); }
+.lib-side-head { display: flex; justify-content: space-between; align-items: center; font-size: 9px; letter-spacing: 0.15em; color: var(--text-faint); margin-top: 6px; padding: 0 6px; }
+.lib-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.lib-toolbar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--line-soft); }
+.lib-toolbar .tray-search { width: 280px; }
+.lib-status { margin-left: auto; font-size: 10px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+.lib-table { overflow: auto; flex: 1; min-height: 0; }
+.lib-row { display: grid; grid-template-columns: 30px minmax(0, 2.2fr) minmax(0, 1.4fr) 56px 76px 30px 52px 42px 44px 128px; gap: 6px; align-items: center; padding: 2px 10px; border-bottom: 1px solid var(--line-soft); font-size: 11px; cursor: grab; }
+.lib-row:hover { background: var(--panel-2); }
+.lib-row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-row.hist { grid-template-columns: 90px 40px minmax(0, 1.2fr) minmax(0, 2fr) 60px 50px; cursor: default; }
+.lib-head { position: sticky; top: 0; background: var(--panel); z-index: 1; cursor: default; }
+.lib-head button, .lib-head span { background: none; border: none; color: var(--text-faint); font-size: 9px; font-weight: 800; letter-spacing: 0.1em; text-align: left; padding: 3px 0; cursor: pointer; }
+.mono { font-family: var(--mono); font-size: 10.5px; }
+.c-artist { color: var(--text-dim); }
+.k-good { color: var(--ok); }
+.k-ok { color: var(--warn); }
+.k-bad { color: #ff6b6b; }
+.lib-prev { background: none; border: 1px solid transparent; border-radius: 3px; cursor: pointer; font-size: 11px; padding: 0; height: 20px; }
+.lib-prev.is-on { border-color: var(--warn); color: var(--warn); }
+.lib-prev:disabled { opacity: 0.3; }
+.lib-actions { display: flex; gap: 3px; justify-content: flex-end; }
+.lib-actions .btn-small { padding: 2px 7px; }
+.lib-add { background: var(--panel-3); color: var(--text); border: 1px solid var(--line); border-radius: 4px; font-size: 10px; width: 36px; }

@@ -95,15 +95,23 @@ const emptyTelemetry = (): EngineTelemetry => ({
 
 const emptyDeckInfo = (): DeckInfo => ({ meta: null, file: null, waveform: null, grid: null, gridSource: null, analyzing: false, stems: { status: 'none', progress: 0 }, key: null, structure: null, loading: null, error: null, loadId: 0 });
 
-interface CachedAnalysis {
+export interface CachedAnalysis {
   waveform: WaveformData | null;
   grid: BeatGrid | null;
   gridSource: DeckInfo['gridSource'];
   key?: KeyResult | null;
   structure?: StructureResult | null;
+  duration?: number;
 }
 
-const fileKey = (f: File, sampleRate: number) => `${f.name}|${f.size}|${f.lastModified}|${sampleRate}`;
+/** Identity of a file for analysis caching (results are in seconds: sample-rate independent). */
+export const fileKey = (f: { name: string; size: number; lastModified: number }) => `${f.name}|${f.size}|${f.lastModified}`;
+
+/** Persistent analysis storage (the Phase 8 library provides an IndexedDB implementation). */
+export interface AnalysisStore {
+  get(key: string): Promise<CachedAnalysis | undefined>;
+  put(key: string, value: CachedAnalysis): void;
+}
 
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void>; sinkId?: string };
 
@@ -139,6 +147,50 @@ export class EngineClient {
   >();
   /** Analysis results of this session (persistent library storage is Phase 8). */
   private cache = new Map<string, CachedAnalysis>();
+  private analysisStore: AnalysisStore | null = null;
+
+  /** Plugs in persistent analysis storage: tracks are never analysed twice. */
+  setAnalysisStore(store: AnalysisStore): void {
+    this.analysisStore = store;
+  }
+
+  private remember(key: string, value: CachedAnalysis): void {
+    this.cache.set(key, value);
+    this.analysisStore?.put(key, value);
+  }
+
+  private async recall(key: string): Promise<CachedAnalysis | undefined> {
+    const mem = this.cache.get(key);
+    if (mem) return mem;
+    const stored = await this.analysisStore?.get(key).catch(() => undefined);
+    if (stored) this.cache.set(key, stored);
+    return stored;
+  }
+
+  /**
+   * Full analysis of a file without loading it on a deck (library background analysis):
+   * waveform, beat grid, key, energy and structure. Uses the cache when available.
+   */
+  async analyzeFile(file: File): Promise<CachedAnalysis> {
+    const key = fileKey(file);
+    const known = await this.recall(key);
+    if (known && known.key !== undefined) return known;
+    const off = new OfflineAudioContext({ numberOfChannels: 2, length: 1, sampleRate: 44100 });
+    const audio = await decodeAudioFile(off, await file.arrayBuffer());
+    const job = this.analyze(audio.left, audio.right, audio.sampleRate);
+    const [waveform, grid, tonal] = await Promise.all([job.waveform, job.beats, job.tonal]);
+    const meta = readMetadata(file.name, await file.slice(0, 512 * 1024).arrayBuffer());
+    const result: CachedAnalysis = {
+      waveform,
+      grid: grid && grid.confidence >= 0.2 ? grid : meta.tagBpm ? { bpm: meta.tagBpm, firstBeat: 0, beatsPerBar: 4, confidence: 0 } : null,
+      gridSource: grid && grid.confidence >= 0.2 ? 'auto' : meta.tagBpm ? 'tag' : null,
+      key: tonal.key,
+      structure: tonal.structure,
+      duration: audio.duration,
+    };
+    this.remember(key, result);
+    return result;
+  }
   private loadResolvers = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
   private nextLoadId = 1;
   private nextAutomationId = 1;
@@ -403,8 +455,10 @@ export class EngineClient {
       this.patchDeck(deck, (d) => (d.loading ? { loading: { ...d.loading, stage: 'decoding' } } : {}));
       const audio = await decodeAudioFile(ctx, data);
       if (!current()) return;
-      const key = fileKey(file, audio.sampleRate);
-      const cached = this.cache.get(key);
+      const key = fileKey(file);
+      const recalled = await this.recall(key);
+      // a complete analysis (incl. key/structure) is reused; a partial one is redone
+      const cached = recalled && recalled.key !== undefined && recalled.waveform ? recalled : undefined;
       const job = cached ? null : this.analyze(audio.left, audio.right, audio.sampleRate);
       this.patchDeck(deck, (d) => (d.loading ? { loading: { ...d.loading, stage: 'uploading', progress: 0 } } : {}));
       const loaded = new Promise<void>((resolve, reject) => this.loadResolvers.set(loadId, { resolve, reject }));
@@ -421,6 +475,7 @@ export class EngineClient {
           `(${audio.duration.toFixed(1)} s, ${audio.sourceSampleRate} Hz ${audio.sourceChannels}ch)`,
       );
       if (cached) {
+        this.log('info', `deck ${'AB'[deck]}: analysis from the library cache (no re-analysis)`);
         this.patchDeck(deck, () => ({ waveform: cached.waveform, analyzing: false, key: cached.key ?? null, structure: cached.structure ?? null }));
         if (cached.grid) this.setBeatGrid(deck, cached.grid, cached.gridSource ?? 'auto');
         return;
@@ -429,7 +484,7 @@ export class EngineClient {
       if (current()) this.patchDeck(deck, () => ({ waveform }));
       const t0 = performance.now();
       const grid = await job!.beats;
-      this.cache.set(key, { waveform, grid, gridSource: grid ? 'auto' : null });
+      this.remember(key, { waveform, grid, gridSource: grid ? 'auto' : null, duration: audio.duration });
       if (!current()) return;
       this.patchDeck(deck, () => ({ analyzing: false }));
       if (grid && grid.confidence >= 0.2) {
@@ -443,7 +498,7 @@ export class EngineClient {
       }
       const tonal = await job!.tonal;
       const c = this.cache.get(key);
-      if (c) this.cache.set(key, { ...c, key: tonal.key, structure: tonal.structure });
+      if (c) this.remember(key, { ...c, key: tonal.key, structure: tonal.structure });
       if (!current()) return;
       this.patchDeck(deck, () => ({ key: tonal.key, structure: tonal.structure }));
       if (tonal.key)
@@ -494,10 +549,10 @@ export class EngineClient {
     this.deck(d, DeckCommand.SetBeatGrid, grid ? grid.bpm : 0, grid ? grid.firstBeat : 0);
     this.patchDeck(d, () => ({ grid, gridSource: grid ? source : null }));
     const info = this.store.get().decks[d];
-    if (info.file && this.ctx) {
-      const key = fileKey(info.file, this.ctx.sampleRate);
+    if (info.file) {
+      const key = fileKey(info.file);
       const c = this.cache.get(key);
-      this.cache.set(key, { waveform: c?.waveform ?? info.waveform, grid, gridSource: grid ? source : null });
+      this.remember(key, { ...c, waveform: c?.waveform ?? info.waveform, grid, gridSource: grid ? source : null });
     }
   }
 
@@ -800,6 +855,27 @@ export class EngineClient {
     const seconds = result.left.length / sr;
     this.log('info', `preview ready (${seconds.toFixed(1)} s) → ${toMaster ? 'master' : 'headphones'}`);
     return { seconds, summary: result.summary };
+  }
+
+  /** Pre-listen to a file (e.g. from the library) in the headphones without loading it on a deck. */
+  async previewFile(file: File, fromSeconds: number | null, seconds = 30, toMaster = false): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx) throw new Error('engine not running');
+    const audio = await decodeAudioFile(ctx, await file.arrayBuffer());
+    const start = Math.max(0, Math.min(audio.duration - 1, fromSeconds ?? audio.duration * 0.3));
+    const s0 = Math.floor(start * audio.sampleRate);
+    const s1 = Math.min(audio.left.length, s0 + Math.floor(seconds * audio.sampleRate));
+    const left = audio.left.slice(s0, s1), right = audio.right.slice(s0, s1);
+    // short fades so the excerpt starts and ends cleanly
+    const fade = Math.min(2048, left.length >> 2);
+    for (let i = 0; i < fade; i++) {
+      const g = i / fade;
+      left[i] *= g; right[i] *= g;
+      left[left.length - 1 - i] *= g; right[right.length - 1 - i] *= g;
+    }
+    const ready = new Promise<void>((resolve) => (this.previewReadyResolve = resolve));
+    this.send({ type: 'previewLoad', left, right, play: true, toMaster }, [left.buffer, right.buffer]);
+    await ready;
   }
 
   stopPreview(): void {

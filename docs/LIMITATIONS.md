@@ -1,13 +1,20 @@
-# Technical limitations (current: Phase 7)
+# Technical limitations (current: Phase 8)
 
 Honest list of what the software does **not** do yet, or does with known constraints.
 
 ## Not implemented yet (by phase)
 
-* **Phase 8** — persistent library, playlists, history. The track tray holds the files
-  imported in the current session only.
 
 ## Known constraints
+
+* **Library storage is the browser's**: imported files are copied into IndexedDB (subject to
+  the browser's quota — usually a large share of free disk; the app asks for persistent
+  storage). ADD FOLDER references files instead of copying them on Chromium browsers (File
+  System Access API) and asks for read permission again after a restart; elsewhere it imports
+  copies. Clearing site data removes the library. Stems are not stored in the browser (the
+  stem service keeps its own cache).
+* **Library size**: the table renders the first 400 matches of a view (search narrows it);
+  background analysis takes ~1–2 s per track.
 
 * **Stem separation is offline preparation**, not real time: it needs the local Python service
   (`python stems/server.py`, PyTorch + Demucs, ~80 MB model downloaded on first use) and takes

@@ -29,6 +29,11 @@ export function Deck({ deck }: { deck: number }) {
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragOver(false);
+    const libId = e.dataTransfer.getData('application/x-hdj-track');
+    if (libId) {
+      void actions.loadTrack(deck, libId);
+      return;
+    }
     const trayId = e.dataTransfer.getData('application/x-hdj-file');
     if (trayId) {
       const f = ui.get().files.find((x) => String(x.id) === trayId);

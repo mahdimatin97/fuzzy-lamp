@@ -154,6 +154,17 @@ preparation" path — and are then mixed per sample by the deck, so muting, solo
 vocal swaps act on live audio. Switching between mix and stems restarts the voice with a
 crossfade so the change is immediate and click-free.
 
+### Library and persistence
+
+```
+IndexedDB "hdj-library":  tracks · files (Blob or FileSystemFileHandle) · analysis · playlists · history · settings
+import ─► record (tags) ─► background queue: decode (OfflineAudioContext) ─► analysis worker ─► analysis store
+deck load ─► EngineClient.recall(id): memory ─► IndexedDB ─► (only if missing) analyse
+```
+
+The engine knows nothing about the library: `EngineClient.setAnalysisStore()` plugs the
+persistent store into its analysis cache, and grid edits made on a deck are written back.
+
 ### Track loading
 
 File → `decodeAudioData` (or the built-in AIFF parser) at the engine sample rate → PCM is
@@ -216,8 +227,8 @@ There is exactly **one** engine, **one** mixer and **one** command protocol.
 | 5 | Smart Transition engine: planner (`app/src/ai/planner.ts`) with 10 styles, 4/8/16/32 bars or custom seconds, start on next bar / 8-bar phrase / outro, bar-aligned entry (cue, hot cue A for drops, bar 1), tempo sync (×2/½), Camelot key logic (tag keys), rule-based recommendation + confidence; engine support: sample-accurate scheduled deck events, tempo automation, tempo-synced echo; offline preview rendered by a second engine instance and played in the headphones; Smart Switch (Assisted / Semi / Full), GO, Manual Switch, Abort; Manual/AI mode switch | **Done** |
 | 6 | Key detection (`analysis/key.ts`: tuned chroma, KK + Temperley profiles, relative-key tie-break, confidence), energy level 1–10 + per-bar curve and song structure (`analysis/structure.ts`: bar-level novelty on 4/8-bar phrases, intro / verse / chorus / breakdown / build-up / drop / outro), planner phrase matching (incoming main section lands as the transition ends, Build Up & Drop enters on the detected drop, outro start on the detected outro), energy- and key-aware recommendation; UI: section strip, AUTO key in Camelot, energy and current section | **Done** |
 | 7 | Effects in the C++ core: one beat-synced FX unit per channel (echo, reverb, delay, flanger, phaser, beat repeat, roll, noise, filter, distortion, transient shaper) with ON / WET / PARAM / BEATS, trails for time-based effects; stem separation: local Python service (`stems/`, Demucs htdemucs, cached), stems loaded into the deck (16-bit) and rebuilt in real time with per-stem gains; vocal swap in AI blends when both decks have stems | **Done** |
-| 8 (next) | Library: IndexedDB persistence of analysis, playlists, history, search, settings | |
-| 9 | Full acceptance testing with real music; native JUCE host (9b) / Electron packaging | |
+| 8 | Library (`app/src/library`): IndexedDB persistence of tracks (files stored in the browser, or folders referenced via the File System Access API), analysis results (waveform, grid, key, energy, structure — every track analysed once, in the background on import), playlists (reorder, M3U export), play history (CSV export), settings; search syntax (`bpm:120-128 key:8A energy:6+`), sorting, harmonic colouring and a *compatible with A/B* view, 30-s headphone pre-listen | **Done** |
+| 9 (next) | Full acceptance testing with real music; native JUCE host (9b) / Electron packaging | |
 
 ---
 

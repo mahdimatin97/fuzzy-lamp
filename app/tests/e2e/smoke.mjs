@@ -79,12 +79,21 @@ try {
   const tel = () => page.evaluate(() => window.hdj.store.get().telemetry);
   check(true, 'engine powered on (AudioWorklet + WASM running)');
 
-  // import through the tray's file input, then load with the row buttons
-  await page.locator('.tray input[type=file]').setInputFiles([fileA, fileB]);
-  const rowA = page.locator('.tray-row', { hasText: 'Kick Bass' });
-  const rowB = page.locator('.tray-row', { hasText: 'Chord Pulse' });
-  await rowA.getByRole('button', { name: '→ A' }).click();
-  await rowB.getByRole('button', { name: '→ B' }).click();
+  // import into the library (background analysis), then load with the row buttons
+  await page.locator('.lib-toolbar input[type=file]').first().setInputFiles([fileA, fileB]);
+  await page.waitForFunction(() => {
+    const t = window.hdjLibrary.store.get().tracks;
+    return t.length === 2 && t.every((x) => x.analysis === 'done');
+  }, null, { timeout: 60000 });
+  const libTracks = await page.evaluate(() => window.hdjLibrary.store.get().tracks.map((x) => `${x.title}:${x.bpm}:${x.camelot ?? '-'}`).sort());
+  check(libTracks.length === 2 && libTracks.every((x) => /:(124|128):/.test(x)), `library analysed in the background: ${libTracks.join(', ')}`);
+  await page.locator('.library').getByRole('textbox', { name: 'Search library' }).fill('bpm:120-125');
+  check((await page.locator('.lib-row:not(.lib-head)').count()) === 1, 'search "bpm:120-125" finds 1 track');
+  await page.locator('.library').getByRole('textbox', { name: 'Search library' }).fill('');
+  const rowA = page.locator('.lib-row', { hasText: 'Kick Bass' });
+  const rowB = page.locator('.lib-row', { hasText: 'Chord Pulse' });
+  await rowA.getByRole('button', { name: /to A$/ }).click();
+  await rowB.getByRole('button', { name: /to B$/ }).click();
   await page.waitForFunction(() => window.hdj.store.get().telemetry.decks.every((d) => d.loaded), null, { timeout: 20000 });
   await page.waitForFunction(() => window.hdj.store.get().decks.every((d) => d.waveform), null, { timeout: 20000 });
   check(true, 'both decks loaded and waveforms analysed');
@@ -347,6 +356,39 @@ try {
   await page.screenshot({ path: join(out, '2-diagnostics.png') });
   t = await tel();
   check(t.dsp.load > 0 && t.dsp.load < 0.8, `DSP load reported ${(t.dsp.load * 100).toFixed(1)}%`);
+  // ---- Phase 8: history, playlist, persistence across a reload
+  const usedCache = await page.evaluate(() => window.hdj.store.get().log.filter((l) => l.message.includes('library cache')).length);
+  check(usedCache >= 2, `decks reused the library analysis (no re-analysis): ${usedCache} loads`);
+  const hist = await page.evaluate(() => window.hdjLibrary.store.get().history.map((h) => h.title));
+  check(hist.includes('Kick Bass 124') && hist.includes('Chord Pulse 128'), `play history recorded: ${hist.join(', ')}`);
+  await page.evaluate(async () => {
+    const lib = window.hdjLibrary;
+    await lib.createPlaylist('Warm-up', lib.store.get().tracks.map((x) => x.id));
+  });
+  await page.waitForTimeout(1500); // settings autosave
+  await page.reload();
+  await page.getByRole('button', { name: 'POWER ON' }).click();
+  await page.waitForFunction(() => window.hdj.store.get().status === 'running' && window.hdjLibrary.store.get().ready, null, { timeout: 15000 });
+  const after = await page.evaluate(() => {
+    const l = window.hdjLibrary.store.get();
+    return { tracks: l.tracks.length, analysed: l.tracks.every((x) => x.analysis === 'done'), playlists: l.playlists.map((p) => `${p.name}:${p.trackIds.length}`), history: l.history.length, ui: window.hdjUi.get() };
+  });
+  check(after.tracks === 2 && after.analysed, 'after reload: library tracks and analysis persisted');
+  check(after.playlists.includes('Warm-up:2') && after.history >= 2, `after reload: playlist ${after.playlists.join(',')} and ${after.history} history entries`);
+  check(after.ui.crossfaderCurve === 2 && after.ui.stretchQuality === 1 && after.ui.bpmMin === 60, 'after reload: settings restored (SHARP curve, Eco key lock)');
+  await page.locator('.lib-row', { hasText: 'Kick Bass' }).getByRole('button', { name: /to A$/ }).click();
+  await page.waitForFunction(() => window.hdj.store.get().telemetry.decks[0].gridBpm > 0, null, { timeout: 20000 });
+  t = await tel();
+  const stored = await page.evaluate(async () => {
+    const id = window.hdjLibrary.store.get().tracks.find((x) => x.title === 'Kick Bass 124').id;
+    return (await window.hdjLibrary.analysisStore().get(id)).grid;
+  });
+  check(Math.abs(t.decks[0].gridBpm - stored.bpm) < 1e-6 && stored.bpm > 100,
+    `stored file reloads onto a deck after the page reload with its saved (tap-edited) grid: ${stored.bpm} BPM`);
+  await page.getByRole('button', { name: 'Expand library' }).click();
+  await page.locator('.lib-side').getByRole('button', { name: /Warm-up/ }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, '6-library.png') });
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' / ') : ''}`);
 } finally {
   await browser.close();
