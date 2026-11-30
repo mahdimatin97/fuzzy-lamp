@@ -4,7 +4,7 @@
 // Usage: npm run build && npm run e2e   (writes tests/e2e/out/*.png)
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,7 +55,7 @@ if (existsSync(venvPython)) {
 
 // --- serve the production build
 const port = 4300 + Math.floor(Math.random() * 500);
-const server = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], { cwd: join(here, '../..'), stdio: 'pipe' });
+const server = spawn(process.execPath, [join(here, '../../node_modules/vite/bin/vite.js'), 'preview', '--port', String(port), '--strictPort'], { cwd: join(here, '../..'), stdio: 'pipe' });
 process.on('exit', () => server.kill());
 await new Promise((resolve, reject) => {
   server.stdout.on('data', (d) => String(d).includes(String(port)) && resolve());
@@ -68,7 +68,7 @@ const check = (ok, msg) => { console.log(`${ok ? '  ok  ' : '  FAIL'} ${msg}`); 
 
 const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 try {
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -344,6 +344,25 @@ try {
     check(true, 'stem service not available here: stem UI only (run stems/server.py to include separation)');
   }
 
+  // ---- Phase 9: record the mix and save it as a WAV file
+  await page.evaluate(() => window.hdj.setStemsEnabled(1, false)); // full mix on deck B again
+  await page.getByRole('button', { name: 'Record mix' }).click();
+  await page.waitForTimeout(3000);
+  await page.getByRole('button', { name: 'Stop recording' }).click();
+  await page.getByRole('dialog', { name: 'Recording finished' }).waitFor();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'SAVE WAV' }).click()]);
+  const wavPath = join(out, 'recorded-mix.wav');
+  await download.saveAs(wavPath);
+  const wav = readFileSync(wavPath);
+  const wsr = wav.readUInt32LE(24), wbits = wav.readUInt16LE(34), wbytes = wav.readUInt32LE(40);
+  const wsecs = wbytes / (wsr * 2 * (wbits / 8));
+  let wpeak = 0;
+  for (let i = 44; i + 3 <= wav.length; i += 3 * 50) wpeak = Math.max(wpeak, Math.abs(((wav[i] | (wav[i + 1] << 8) | (wav[i + 2] << 16)) << 8) >> 8) / 8388607);
+  check(wav.toString('ascii', 0, 4) === 'RIFF' && wbits === 24 && wsr === 48000 && wsecs > 2.5 && wsecs < 4.5, `recorded mix saved: ${download.suggestedFilename()} (${wsecs.toFixed(2)} s, ${wbits}-bit, ${wsr} Hz)`);
+  check(wpeak > 0.05, `TEST 10: the recording contains the real mixed audio (peak ${wpeak.toFixed(2)})`);
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'CLOSE' }).click();
+
   // emergency cut on B
   await page.locator('.btn-cut').nth(1).click();
   await page.waitForTimeout(300);
@@ -389,6 +408,24 @@ try {
   await page.locator('.lib-side').getByRole('button', { name: /Warm-up/ }).click();
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, '6-library.png') });
+  // --- Phase 9: installable app — manifest, service worker, offline start
+  {
+    const man = await page.evaluate(async () => {
+      const href = document.querySelector('link[rel=manifest]')?.getAttribute('href');
+      return href ? (await fetch(href)).json() : null;
+    });
+    check(!!man && man.display === 'standalone' && man.icons.some((i) => i.sizes === '512x512'), `web app manifest: "${man?.name}", ${man?.display}, ${man?.icons.length} icons`);
+    const ready = await page.evaluate(() => navigator.serviceWorker.ready.then((r) => !!r.active));
+    await page.reload();
+    await page.waitForFunction(() => window.hdj?.store.get().status === 'running' || window.hdj?.store.get().status === 'suspended', null, { timeout: 30000 }).catch(() => undefined);
+    const ctx = page.context();
+    await ctx.setOffline(true);
+    await page.reload();
+    const offlineOk = await page.waitForFunction(() => !!document.querySelector('.topbar') && !!window.hdj, null, { timeout: 30000 }).then(() => true, () => false);
+    const wasmOffline = await page.evaluate(() => fetch('./engine/hdj-engine.wasm').then((r) => r.ok, () => false));
+    await ctx.setOffline(false);
+    check(ready && offlineOk && wasmOffline, `service worker active; the app shell and audio engine load with the network OFF (installable, offline)`);
+  }
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' / ') : ''}`);
 } finally {
   await browser.close();

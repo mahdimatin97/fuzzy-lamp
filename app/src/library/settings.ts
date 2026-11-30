@@ -13,7 +13,7 @@ export interface AppSettings {
   v: 1;
   ui: Partial<Pick<UiState, (typeof UI_KEYS)[number]>>;
   smart: Partial<Pick<SmartState, (typeof SMART_KEYS)[number]>>;
-  audio: { sampleRate?: number; headphones?: HeadphoneRouting; stemUrl?: string };
+  audio: { sampleRate?: number; headphones?: HeadphoneRouting; stemUrl?: string; recBits?: 16 | 24; recToFile?: boolean };
 }
 
 export function collectSettings(): AppSettings {
@@ -23,7 +23,7 @@ export function collectSettings(): AppSettings {
     v: 1,
     ui: pick(u, UI_KEYS),
     smart: pick(s, SMART_KEYS),
-    audio: { sampleRate: e.sampleRate || e.requestedSampleRate || undefined, headphones: e.headphones, stemUrl: e.stemService.url },
+    audio: { sampleRate: e.sampleRate || e.requestedSampleRate || undefined, headphones: e.headphones, stemUrl: e.stemService.url, recBits: e.recording.bits, recToFile: e.recording.toFile },
   };
 }
 
@@ -33,6 +33,7 @@ export function restoreSettings(s: AppSettings | undefined): void {
   ui.set(s.ui);
   smart.set(s.smart);
   if (s.audio.stemUrl) engine.store.set((st) => ({ stemService: { ...st.stemService, url: s.audio.stemUrl! } }));
+  if (s.audio.recBits) engine.store.set((st) => ({ recording: { ...st.recording, bits: s.audio.recBits!, toFile: !!s.audio.recToFile } }));
 }
 
 /** Pushes the restored preferences into the running engine. */

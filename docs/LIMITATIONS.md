@@ -1,8 +1,14 @@
-# Technical limitations (current: Phase 8)
+# Technical limitations (current: Phase 9 — all planned phases complete)
 
 Honest list of what the software does **not** do yet, or does with known constraints.
 
-## Not implemented yet (by phase)
+## Not implemented (outside the planned phases)
+
+* **Native host / hardware controllers**: the app runs in the browser (or installed as a PWA).
+  No ASIO/exclusive mode, no MIDI/HID controller mapping yet (roadmap 9b: JUCE host around the
+  same C++ core).
+* **Dynamic (variable-tempo) beat grids**, key changes inside a track, trained ML
+  recommendation — see the constraints below.
 
 
 ## Known constraints
@@ -34,7 +40,9 @@ Honest list of what the software does **not** do yet, or does with known constra
   while a deck is playing it needs a headphone output (split or 3-4).
 * **AI recommendation** is rule-based (tempo gap, grid confidence, key relation, energy
   difference, detected drop / hot cue A, remaining time) — transparent, not a trained model.
-* **Key detection** finds one global key per track (no key changes). Ambiguous material (a
+* **Key detection** finds one global key per track (no key changes). In the acceptance run
+  4 of 5 keys were exact and one minor-key track (Dm) was reported as its relative major (F) —
+  harmonically equivalent for mixing (same Camelot number, 7A ↔ 7B), but not the exact key. Ambiguous material (a
   single repeated chord, atonal or heavily percussive music) gets low confidence — shown with
   a "?" and not used for harmonic decisions below 30 %. Relative major/minor (e.g. Am / C)
   is the most common confusion; both share the Camelot number.
@@ -48,8 +56,7 @@ Honest list of what the software does **not** do yet, or does with known constra
 * **Downbeat detection** uses low-frequency energy accents; on tracks with an identical
   kick/bass on every beat it can be off by one or more beats — use the grid's DOWNBEAT button
   at a bar start. BPM octave errors (half/double) can be fixed with ½× / 2×.
-* **Analysis results** are cached for the browser session only (persistent library: Phase 8).
-  A 6-minute track takes ~1–2 s to analyse in the worker.
+* **Analysis** of a 6-minute track takes ~1–2 s in the worker; results are stored in the library.
 
 * **Scratching** is a direct "vinyl" model: no motor torque/inertia simulation, no platter
   start/brake time, and the browser's pointer events (~60–120 Hz) limit how fast hand
@@ -64,9 +71,8 @@ Honest list of what the software does **not** do yet, or does with known constra
 * **Headphone output**: needs either one stereo output in *split* mode (master mono left,
   cue mono right, with a Y-splitter) or a 4+ channel interface (*3-4* mode). Sending the cue to
   a second, separate audio device is not supported (two clocks would drift).
-* **Automation** has no UI of its own yet; it is driven by `EngineClient.automate()` and will
-  be used by the Smart Transition engine in Phase 5. Mixer parameters only (deck tempo
-  automation arrives with Sync in Phase 4/5).
+* **Automation** has no editor of its own: it is driven by the Smart Transition engine
+  (`EngineClient.automate()`); touching an automated control takes it over.
 
 * **Pitch accuracy of Signalsmith Stretch on pure tones**: measured on isolated sine waves,
   key shifts are within ±10 cents (mean ≈ 2.5 cents; the worst cases are low pure tones).
@@ -92,3 +98,38 @@ Honest list of what the software does **not** do yet, or does with known constra
   Other formats depend on the browser decoder (MP3, WAV, FLAC, AAC/M4A, OGG in Chrome).
 * **Headless verification**: automated tests verify the rendered audio numerically and the
   real browser pipeline via telemetry; they do not listen through speakers.
+
+## Mix recorder
+
+* Records the **master output after the limiter** — exactly what the audience hears — not the
+  headphone cue. Format: WAV (PCM 24-bit, or 16-bit with TPDF dither) at the engine's sample
+  rate (44.1 / 48 kHz). No MP3/AAC export (encode the WAV with any tool if needed).
+* **In memory** (default) the recording costs ~17 MB per minute at 48 kHz / 24-bit (a 2-hour
+  set ≈ 2 GB of browser memory). For long sets enable *Settings → Recording → Record directly to
+  a file* (Chrome/Edge: File System Access API): audio is then streamed to disk with no length
+  limit beyond WAV's 4 GB (~4 h at 48 kHz / 24-bit).
+* The tracklist / cue sheet is built from the play history (a track counts when it was loaded
+  and played on air); times are relative to the start of the recording.
+* If the browser tab is closed while recording in memory, the recording is lost; a direct-to-file
+  recording keeps everything written so far but the WAV header is only finalised on STOP.
+
+## Installable app (PWA)
+
+* Chrome/Edge offer **INSTALL APP** (top bar) when the production build is served over
+  `http://localhost` or HTTPS. The installed app starts in its own window and works **offline**
+  (app shell and audio engine are cached by a service worker; the music itself always comes
+  from the library). The stem service remains a separate local Python program.
+* The development server (`npm run dev`) does not register the service worker, so it is not
+  installable — use `npm run build && npm run preview`.
+
+## Acceptance tests on real files
+
+* `npm run acceptance` runs on generated, arranged songs in five formats by default (their
+  true BPM/key/sections are known), or on any folder of your own music
+  (`npm run acceptance -- /path/to/music`); with your own files BPM/key are checked against
+  consistency, not ground truth. Measurements use the app's own analysers on the recorded
+  master; they do not listen through speakers.
+* Beat tracking of short (≈ 12 s) excerpts of **time-stretched or pitch-shifted** audio is less
+  reliable than on whole tracks (transients are softened by the phase vocoder); the runner
+  measures 18 s excerpts. Whole-track analysis — which the app uses — is unaffected.
+

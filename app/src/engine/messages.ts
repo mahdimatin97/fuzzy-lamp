@@ -15,6 +15,7 @@ export type ToEngine =
   | { type: 'cancelEvents' }
   | { type: 'previewLoad'; left: Float32Array; right: Float32Array; play: boolean; toMaster: boolean }
   // int16 planar [stem][channel][frame] for the track currently on `deck` (must match loadId)
+  | { type: 'record'; on: boolean }
   | { type: 'stemsLoad'; deck: number; loadId: number; data: Int16Array; frames: number };
 
 export type FromEngine =
@@ -26,7 +27,10 @@ export type FromEngine =
   | { type: 'telemetry'; telemetry: EngineTelemetry }
   | { type: 'automated'; requestId: number; accepted: number; rejected: number; startFrame: number }
   | { type: 'previewReady'; seconds: number }
-  | { type: 'stemsLoaded'; deck: number; loadId: number; ok: boolean };
+  | { type: 'stemsLoaded'; deck: number; loadId: number; ok: boolean }
+  // master output (post-limiter), interleaved stereo float32, in order
+  | { type: 'recordChunk'; data: Float32Array; startFrame: number }
+  | { type: 'recordStopped'; frames: number };
 
 export interface ProcessorOptions {
   wasmBytes: ArrayBuffer;

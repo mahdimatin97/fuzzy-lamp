@@ -516,3 +516,29 @@ kbd { font-family: var(--mono); background: var(--panel-3); border: 1px solid va
 .lib-actions { display: flex; gap: 3px; justify-content: flex-end; }
 .lib-actions .btn-small { padding: 2px 7px; }
 .lib-add { background: var(--panel-3); color: var(--text); border: 1px solid var(--line); border-radius: 4px; font-size: 10px; width: 36px; }
+
+/* ---------------------------------------------------------------- Phase 9: recorder */
+.rec-btn { position: relative; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text-dim); font-weight: 800; font-size: 11px; letter-spacing: 0.08em; cursor: pointer; overflow: hidden; font-family: var(--mono); }
+.rec-btn i { width: 9px; height: 9px; border-radius: 50%; background: #a33; }
+.rec-btn.is-rec { color: #fff; border-color: var(--bad); background: #3a1416; }
+.rec-btn.is-rec i { background: var(--bad); box-shadow: 0 0 8px var(--bad); animation: blink 1s steps(2) infinite; }
+.rec-level { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--bad); }
+.rec-btn:disabled { opacity: 0.4; }
+.rec-err { font-size: 10px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-dialog { z-index: 60; }
+.rec-dialog h2 { margin: 0; font-size: 18px; }
+.rec-name { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 6px; font-family: var(--mono); }
+.rec-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+/* install-as-app button (shown only when the browser offers installation) */
+.btn-install {
+  background: transparent;
+  border: 1px solid var(--accent, #00d1ff);
+  color: var(--accent, #00d1ff);
+  border-radius: 4px;
+  padding: 4px 10px;
+  font: 600 11px/1 Inter, system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+.btn-install:hover { background: rgba(0, 209, 255, 0.12); }

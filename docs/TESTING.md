@@ -87,3 +87,40 @@ compatibility scores. Browser e2e: import into the library with background analy
 loading from the library reuses the cached analysis, history recorded, then a full page reload
 keeps tracks, analysis, playlist, history and settings, and a stored file loads onto a deck
 again with its saved (tap-edited) grid.
+
+Phase 9 checks: recorder unit tests (`app/tests/recorder.test.ts`: WAV header, 16-bit dither /
+24-bit packing, streamed file sink rewriting the header, tracklist and cue sheet); browser e2e:
+REC → 3 s → STOP → SAVE WAV, the downloaded file parsed (24-bit / 48 kHz header, audio peak
+0.81), tracklist save; manifest + service worker; with the network switched OFF the app shell
+and the audio engine still load (installable, offline).
+
+## Acceptance tests (the 10 tests of the brief) on real audio files
+
+```bash
+cd app && npm run build && npm run acceptance              # generated songs in 5 formats
+cd app && npm run acceptance -- /path/to/your/music        # or your own folder
+```
+
+The runner (`app/tests/acceptance/run.mjs`) generates five arranged songs (intro / main /
+breakdown / build-up / drop / outro, 2.7 min each) encoded as **MP3, FLAC, AAC (M4A), AIFF and
+WAV**, imports them through the library UI in Chromium, then performs every test on the running
+app and measures the **recorded master output** with the app's analysers. Latest run:
+**10/10 passed** — full report in [ACCEPTANCE_REPORT.md](ACCEPTANCE_REPORT.md). Summary:
+
+| # | Test | Measured |
+|---|---|---|
+| 1 | Two songs simultaneously | both channels at 0.73 / 0.76 peak, 0 dropouts |
+| 2 | BPM without pitch | +8 %: 130 → 140.39 BPM (×1.0799), key F♯m → F♯m, tuning −1 → −1 cents |
+| 3 | Key without tempo | +2 st: F♯m → A♭m, BPM 130 → 130 |
+| 4 | Sync | 130 → 128.00 (A 128.00), phase error 0.00 % of a beat, mix measures one 128 BPM beat |
+| 5 | Crossfader blend | 8 s sweep, no dropouts, peak 0.97, level spread 3 dB |
+| 6 | Bass swap | swapped exactly on bar 5; both basses never open together (302 samples); no doubled low end |
+| 7 | Smart Switch | Classic DJ Mix, 8 bars on the next phrase, incoming chorus lands as the transition ends; B on air, A stopped |
+| 8 | Manual ⇄ AI | 6 switches, playback position always advancing |
+| 9 | Analysis of several files | BPM exact 5/5; key exact 4/5, 1 relative major/minor (Dm → F, same Camelot number — reported as such, not counted as exact) |
+| 10 | Real mixed audio | whole session recorded: 2.3 min, 24-bit 48 kHz, peak 0.89, 0 silent seconds |
+
+Findings fixed while running it: the beat tracker mis-read short excerpts whose lead has vibrato
+(fixed with SuperFlux onset detection — vibrato no longer counts as onsets) and confused the
+beat with its 3/2 relative when off-beats are strong (fixed with a metrical-support tie-break).
+

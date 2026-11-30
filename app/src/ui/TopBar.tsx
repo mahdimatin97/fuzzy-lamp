@@ -4,6 +4,8 @@ import { actions, ui } from '../state/uiState.ts';
 import { Knob } from './controls.tsx';
 import { Meter } from './Meter.tsx';
 import { smart, smartActions } from '../ai/smartDj.ts';
+import { RecordButton } from './Recorder.tsx';
+import { installApp, pwa } from '../pwa.ts';
 
 export function TopBar() {
   const status = useStore(engine.store, (s) => s.status);
@@ -18,6 +20,7 @@ export function TopBar() {
   const master = useStore(ui, (s) => s.master);
   const masterDb = master <= 0.001 ? '-∞' : (40 * Math.log10(master / 0.8)).toFixed(1);
   const latencyMs = (baseLatency + outputLatency) * 1000;
+  const canInstall = useStore(pwa, (s) => s.canInstall);
 
   return (
     <header className="topbar">
@@ -31,6 +34,7 @@ export function TopBar() {
         <Meter source={(t) => t.mixer.masterPeak} className="meter-top" label="Master output level" />
       </div>
 
+      <RecordButton />
       <MasterBpm />
       <ModeSwitch />
       <div className="topbar-group grow" />
@@ -80,6 +84,11 @@ export function TopBar() {
         <i />
         {status === 'running' ? 'AUDIO OK' : status.toUpperCase()}
       </div>
+      {canInstall && (
+        <button type="button" className="btn-install" onClick={() => void installApp()} title="Install HYBRID DJ PRO as a desktop app (works offline)">
+          INSTALL APP
+        </button>
+      )}
       <button type="button" className="btn-icon" onClick={() => ui.set((s) => ({ settingsOpen: !s.settingsOpen }))} aria-label="Settings and diagnostics" title="Settings & diagnostics">
         ⚙
       </button>

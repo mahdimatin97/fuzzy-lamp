@@ -63,6 +63,25 @@ export function Settings() {
           </dd>
         </div>
       </dl>
+      <h3>Recording</h3>
+      <dl className="kv">
+        <div>
+          <dt>Format</dt>
+          <dd>
+            <select value={s.recording.bits} onChange={(e) => engine.store.set((x) => ({ recording: { ...x.recording, bits: Number(e.target.value) as 16 | 24 } }))} aria-label="Recording bit depth" disabled={s.recording.status !== 'idle'}>
+              <option value={24}>WAV 24-bit</option>
+              <option value={16}>WAV 16-bit (dithered)</option>
+            </select>
+          </dd>
+        </div>
+        <div>
+          <dt>Record directly to a file</dt>
+          <dd>
+            <input type="checkbox" checked={s.recording.toFile} disabled={s.recording.status !== 'idle' || !('showSaveFilePicker' in window)} onChange={(e) => engine.store.set((x) => ({ recording: { ...x.recording, toFile: e.target.checked } }))} aria-label="Record directly to a file" />
+            <span className="muted"> {('showSaveFilePicker' in window) ? 'asks where to save when REC starts (no length limit)' : 'not supported by this browser'}</span>
+          </dd>
+        </div>
+      </dl>
       <h3>Stem separation</h3>
       <dl className="kv">
         <div>

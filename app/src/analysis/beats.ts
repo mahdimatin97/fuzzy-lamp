@@ -96,6 +96,7 @@ export function onsetEnvelope(left: Float32Array, right: Float32Array, sampleRat
   const bins = FFT_SIZE / 2;
   const lowBins = Math.max(2, Math.round((150 / sr) * FFT_SIZE));
   const prev = new Float64Array(bins);
+  const cur = new Float64Array(bins);
   const flux = new Float32Array(frames), low = new Float32Array(frames), lowEnergy = new Float32Array(frames);
   for (let f = 0; f < frames; f++) {
     const start = Math.round(f * hop);
@@ -108,14 +109,21 @@ export function onsetEnvelope(left: Float32Array, right: Float32Array, sampleRat
     for (let b = 1; b < bins; b++) {
       const pw = re[b] * re[b] + im[b] * im[b];
       if (b <= lowBins) le += pw;
-      const mag = Math.log1p(1000 * Math.sqrt(pw));
-      const d = mag - prev[b];
-      prev[b] = mag;
+      cur[b] = Math.log1p(1000 * Math.sqrt(pw));
+    }
+    // SuperFlux (Böck & Widmer 2013): difference against the MAXIMUM of the neighbouring
+    // bins in the previous frame, so vibrato / pitch glides (a partial moving by a bin or two)
+    // do not register as onsets — only genuine attacks do.
+    for (let b = 1; b < bins; b++) {
+      let ref = prev[b];
+      for (let k = Math.max(1, b - 2); k <= Math.min(bins - 1, b + 2); k++) if (prev[k] > ref) ref = prev[k];
+      const d = cur[b] - ref;
       if (d > 0) {
         fl += d;
         if (b <= lowBins) lo += d;
       }
     }
+    prev.set(cur);
     flux[f] = fl;
     low[f] = lo;
     lowEnergy[f] = le;
@@ -223,7 +231,7 @@ export function analyzeBeats(left: Float32Array, right: Float32Array, sampleRate
   let mR = 0;
   for (const v of region) mR += v;
   mR /= region.length;
-  const scored: { bpm: number; score: number; contrast: number }[] = [];
+  const scored: { bpm: number; score: number; contrast: number; support: number }[] = [];
   for (const seed of seeds) {
     let best = { bpm: seed, contrast: -1 };
     for (let b = seed * 0.985; b <= seed * 1.015; b += 0.05) {
@@ -231,9 +239,22 @@ export function analyzeBeats(left: Float32Array, right: Float32Array, sampleRate
       const c = combScore(region, p, 0, p, 1).score - mR;
       if (c > best.contrast) best = { bpm: b, contrast: c };
     }
-    scored.push({ bpm: best.bpm, contrast: best.contrast, score: best.contrast * prior(best.bpm) });
+    // Metrical support: the true beat's half period (8th notes) also lands on onsets, while a
+    // 3/2 or 2/3 relative's half period falls between them. Breaks the dotted-quarter ambiguity
+    // of tracks with strong off-beat onsets (bass / hats), especially after time-stretching.
+    const ph = (60 * fps) / best.bpm / 2;
+    const half = Math.max(0, combScore(region, ph, 0, ph, 1).score - mR);
+    scored.push({ bpm: best.bpm, contrast: best.contrast, score: best.contrast * prior(best.bpm), support: (best.contrast + 0.5 * half) * prior(best.bpm) });
   }
   scored.sort((a, b) => b.score - a.score);
+  // only a 3/2 or 2/3 relative may overturn the winner on metrical support (octaves are left
+  // to the prior: half time also has supporting 8ths)
+  const dotted = (a: number, b: number) => [1.5, 2 / 3].some((m) => Math.abs(a / b - m) < 0.02 * m);
+  const rivalDotted = scored.find((c) => dotted(c.bpm, scored[0].bpm) && c.score > 0.7 * scored[0].score);
+  if (rivalDotted && rivalDotted.support > scored[0].support * 1.05) {
+    scored.splice(scored.indexOf(rivalDotted), 1);
+    scored.unshift(rivalDotted);
+  }
   let bpm = scored[0].bpm;
 
   // --- fine refinement on the whole track: BPM to ~0.002, phase to 0.1 frame

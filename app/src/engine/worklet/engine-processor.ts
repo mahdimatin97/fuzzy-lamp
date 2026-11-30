@@ -33,6 +33,8 @@ class EngineProcessor extends AudioWorkletProcessor {
   private frames = 0;
   private failed = false;
   private headphones: HeadphoneRouting = 'off';
+  // mix recorder: master (post-limiter) captured independently of the output routing
+  private rec: { buf: Float32Array; fill: number; total: number; startFrame: number } | null = null;
   private preview: { left: Float32Array; right: Float32Array; ptr: number; offset: number; play: boolean; toMaster: boolean } | null = null;
   private loadAvg = 0; // smoothed over ~1 s: the worklet clock may only have 1 ms resolution
 
@@ -79,6 +81,14 @@ class EngineProcessor extends AudioWorkletProcessor {
           break;
         case 'routing':
           this.headphones = msg.headphones;
+          break;
+        case 'record':
+          if (msg.on && !this.rec) this.rec = { buf: new Float32Array(16384 * 2), fill: 0, total: 0, startFrame: this.frames };
+          else if (!msg.on && this.rec) {
+            this.flushRecording();
+            this.post({ type: 'recordStopped', frames: this.rec.total });
+            this.rec = null;
+          }
           break;
         case 'automate': {
           const base = msg.relative ? engine.frame : 0;
@@ -133,6 +143,14 @@ class EngineProcessor extends AudioWorkletProcessor {
     } catch (err) {
       this.post({ type: 'error', message: String(err) });
     }
+  }
+
+  private flushRecording(): void {
+    const r = this.rec;
+    if (!r || r.fill === 0) return;
+    const data = r.buf.slice(0, r.fill * 2);
+    this.post({ type: 'recordChunk', data, startFrame: r.startFrame + r.total - r.fill });
+    r.fill = 0;
   }
 
   /** Maps engine outputs (0/1 master, 2/3 headphones) to the device channels. */
@@ -210,6 +228,16 @@ class EngineProcessor extends AudioWorkletProcessor {
       const n = out[0]?.length ?? 128;
       engine.render(n);
       this.route(out, n, engine);
+      if (this.rec) {
+        const r = this.rec, mL = engine.output(0), mR = engine.output(1);
+        for (let i = 0; i < n; i++) {
+          r.buf[2 * r.fill] = mL[i];
+          r.buf[2 * r.fill + 1] = mR[i];
+          r.fill++;
+          r.total++;
+          if (r.fill * 2 === r.buf.length) this.flushRecording();
+        }
+      }
       this.frames += n;
     } catch (err) {
       this.failed = true;

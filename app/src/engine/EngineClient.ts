@@ -6,6 +6,7 @@ import workletUrl from './worklet/engine-processor.ts?worker&url';
 import AnalysisWorker from '../analysis/analysis.worker.ts?worker';
 import PreviewWorker from '../ai/preview.worker.ts?worker';
 import type { PreviewDeck, PreviewRequest } from '../ai/preview.worker.ts';
+import { fileSink, memorySink, toPcm, type BitDepth, type RecordingSink } from './recorder.ts';
 import { executePlan, plan as planTransition, type DeckSnapshot, type PlanRequest, type PlanTarget, type TransitionPlan } from '../ai/planner.ts';
 import { DeckCommand, MixerCommand } from './protocol.generated.ts';
 import type { FromEngine, ToEngine } from './messages.ts';
@@ -54,6 +55,7 @@ export interface EngineState {
   headphones: HeadphoneRouting;
   maxOutputChannels: number;
   stemService: { url: string; status: 'unknown' | 'online' | 'offline'; model?: string; sampleRate?: number };
+  recording: { status: 'idle' | 'recording' | 'finishing'; startedAt: number; frames: number; peak: number; bits: BitDepth; toFile: boolean; fileName: string | null };
   telemetry: EngineTelemetry;
   telemetryAt: number; // performance.now() when telemetry arrived
   decks: DeckInfo[];
@@ -130,6 +132,7 @@ export class EngineClient {
     headphones: 'off',
     maxOutputChannels: 2,
     stemService: { url: 'http://127.0.0.1:8765', status: 'unknown' },
+    recording: { status: 'idle', startedAt: 0, frames: 0, peak: 0, bits: 24, toFile: false, fileName: null },
     telemetry: emptyTelemetry(),
     telemetryAt: 0,
     decks: Array.from({ length: NUM_DECKS }, emptyDeckInfo),
@@ -197,6 +200,57 @@ export class EngineClient {
   private previewReadyResolve: (() => void) | null = null;
   private previewId = 0;
   private stemWaiters = new Map<string, (ok: boolean) => void>();
+  private rec: { sink: RecordingSink; bits: BitDepth } | null = null;
+  private recStopped: ((frames: number) => void) | null = null;
+  private recordTaps = new Set<(interleaved: Float32Array) => void>();
+
+  // ------------------------------------------------------------------ mix recorder
+
+  /** Raw access to the recorded master stream (tests, meters). Returns an unsubscribe function. */
+  onRecordChunk(tap: (interleaved: Float32Array) => void): () => void {
+    this.recordTaps.add(tap);
+    return () => this.recordTaps.delete(tap);
+  }
+
+  /**
+   * Starts recording the master output (post-limiter, independent of the output routing).
+   * `toFile` streams straight into a file the user picks (Chromium) — unlimited length.
+   */
+  async startRecording(opts: { bits?: BitDepth; toFile?: boolean } = {}): Promise<void> {
+    if (!this.ctx || this.rec) return;
+    const bits = opts.bits ?? this.store.get().recording.bits;
+    const sr = this.ctx.sampleRate;
+    let sink: RecordingSink;
+    let fileName: string | null = null;
+    const picker = (window as unknown as { showSaveFilePicker?: (o: object) => Promise<FileSystemFileHandle> }).showSaveFilePicker;
+    if (opts.toFile && picker) {
+      const handle = await picker({ suggestedName: `hybrid-dj-mix-${stamp()}.wav`, types: [{ description: 'WAV audio', accept: { 'audio/wav': ['.wav'] } }] });
+      sink = await fileSink(sr, bits, handle);
+      fileName = handle.name;
+    } else sink = memorySink(sr, bits);
+    this.rec = { sink, bits };
+    this.store.set({ recording: { status: 'recording', startedAt: Date.now(), frames: 0, peak: 0, bits, toFile: !!fileName, fileName } });
+    this.send({ type: 'record', on: true });
+    this.log('info', `recording the master output (${bits}-bit WAV${fileName ? ` → ${fileName}` : ''})`);
+  }
+
+  /** Stops recording; resolves with the WAV (null when it was streamed into a file). */
+  async stopRecording(): Promise<{ blob: Blob | null; seconds: number; startedAt: number; fileName: string | null }> {
+    const r = this.rec;
+    const st = this.store.get().recording;
+    if (!r) return { blob: null, seconds: 0, startedAt: 0, fileName: null };
+    this.store.set((s) => ({ recording: { ...s.recording, status: 'finishing' } }));
+    const frames = await new Promise<number>((resolve) => {
+      this.recStopped = resolve;
+      this.send({ type: 'record', on: false });
+    });
+    this.rec = null;
+    const blob = await r.sink.finish(frames);
+    const seconds = frames / (this.ctx?.sampleRate ?? 48000);
+    this.store.set((s) => ({ recording: { ...s.recording, status: 'idle', frames } }));
+    this.log('info', `recording finished: ${seconds.toFixed(1)} s`);
+    return { blob, seconds, startedAt: st.startedAt, fileName: st.fileName };
+  }
   private automationWaiters = new Map<number, (r: { accepted: number; rejected: number; startFrame: number }) => void>();
 
   // ------------------------------------------------------------------ lifecycle
@@ -383,6 +437,20 @@ export class EngineClient {
       case 'automated':
         this.automationWaiters.get(msg.requestId)?.(msg);
         this.automationWaiters.delete(msg.requestId);
+        break;
+      case 'recordChunk': {
+        const r = this.rec;
+        if (!r) break;
+        let pk = 0;
+        for (let i = 0; i < msg.data.length; i++) pk = Math.max(pk, Math.abs(msg.data[i]));
+        void r.sink.write(toPcm(msg.data, r.bits));
+        this.recordTaps.forEach((tap) => tap(msg.data));
+        this.store.set((s) => ({ recording: { ...s.recording, frames: s.recording.frames + msg.data.length / 2, peak: Math.max(pk, s.recording.peak * 0.9) } }));
+        break;
+      }
+      case 'recordStopped':
+        this.recStopped?.(msg.frames);
+        this.recStopped = null;
         break;
       case 'stemsLoaded':
         this.stemWaiters.get(`${msg.deck}:${msg.loadId}`)?.(msg.ok);
@@ -894,5 +962,7 @@ export class EngineClient {
     return Math.min(pos, d.duration);
   }
 }
+
+const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
 
 export const engine = new EngineClient();

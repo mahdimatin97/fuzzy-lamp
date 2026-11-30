@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "HYBRID DJ PRO — professional DJ mixing software (browser/desktop host for the C++ audio engine)",
+  "description": "HYBRID DJ PRO \u2014 professional DJ mixing software (browser/desktop host for the C++ audio engine)",
   "scripts": {
     "dev": "npm run protocol && vite",
     "build": "npm run protocol && tsc -p tsconfig.json && vite build",
@@ -11,7 +11,8 @@
     "protocol": "node ../scripts/gen-protocol.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test --experimental-strip-types tests/*.test.ts",
-    "e2e": "node tests/e2e/smoke.mjs"
+    "e2e": "node tests/e2e/smoke.mjs",
+    "acceptance": "node tests/acceptance/run.mjs"
   },
   "dependencies": {
     "react": "18.3.1",

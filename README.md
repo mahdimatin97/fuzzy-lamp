@@ -4,8 +4,10 @@ Professional DJ mixing software with a real-time C++ audio engine — two indepe
 with real time-stretching (tempo without pitch) and pitch-shifting (key without tempo), a
 central mixer, and (from Phase 5) an AI Smart Transition engine that drives the same mixer.
 
-**Current status: Phase 8 complete** — architecture, audio engine, two fully working decks,
-full DJ mixer with headphone cue and an automation scheduler, professional UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
+**Current status: all 9 phases complete** — audio engine, two decks, full mixer, beat grid &
+Sync, AI Smart DJ with 10 transition styles, key/structure analysis, effects, stems, library,
+**mix recorder**, installable offline app; the 10 acceptance tests pass on real MP3/FLAC/AAC/AIFF/WAV
+files ([report](docs/ACCEPTANCE_REPORT.md)). راهنمای فارسی: [docs/USER_GUIDE.fa.md](docs/USER_GUIDE.fa.md). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
 design, pipeline, engine choice, roadmap and risks, [docs/TESTING.md](docs/TESTING.md) for
 the acceptance-test status and [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for what is not
 there yet.
@@ -14,7 +16,7 @@ there yet.
 
 ![library](docs/images/library.png)
 
-## What works now (Phase 1)
+## What works
 
 * **Engine**: C++17 core compiled to WebAssembly, running inside an AudioWorklet on the
   browser's real-time audio thread. Every sample is produced by the engine (no
@@ -59,6 +61,12 @@ there yet.
   **SMART SWITCH** in Assisted, Semi-auto (GO) or Full-auto, **MANUAL SWITCH**, **ABORT**.
 * **Automation scheduler** (for the AI transitions): sample-accurate parameter ramps inside
   the audio thread; touching a control takes it over. Automated controls glow purple.
+* **Mix recorder** (top bar **REC**): records the master output (after the limiter — what
+  the audience hears) with a running timer and level; STOP opens a save dialog: **SAVE WAV**
+  (24-bit or dithered 16-bit), **TRACKLIST .TXT** and **CUE SHEET** with the time each track
+  went on air. Optional *record directly to a file* for long sets (Settings → Recording).
+* **Installable app**: in Chrome/Edge the production build shows **INSTALL APP**; the installed
+  app opens in its own window and works offline.
 * **System**: output-device selection, 44.1/48 kHz, latency, DSP load, status,
   diagnostics drawer with event log, keyboard shortcuts.
 * **Formats** (library, decks): MP3, WAV, FLAC, AAC/M4A, OGG via the browser decoder; AIFF/AIFF-C via a built-in parser.
@@ -75,7 +83,9 @@ npm run dev          # http://localhost:5173  → click POWER ON, then load trac
 ```
 
 Production build: `npm run build` (output in `app/dist/`, a static site; serve it over
-http(s) — AudioWorklets do not run from `file://`). `npm run preview` serves the build.
+http(s) — AudioWorklets do not run from `file://`). `npm run preview` serves the build
+(http://localhost:4173); open it in Chrome/Edge and click **INSTALL APP** in the top bar to
+install HYBRID DJ PRO as a desktop app that also works offline.
 
 The compiled engine (`app/public/engine/hdj-engine.wasm`) is committed, so a C++
 toolchain is only needed when you change the engine.
@@ -114,6 +124,7 @@ automatically by `dev`/`build`) to regenerate the TypeScript protocol.
 ./engine/build/hdj_tests engine/build/test-output   # 184 measured checks on rendered audio
 cd app && npm test                                  # WASM, analysis (BPM/key/structure) and smart-transition tests
 cd app && npm run build && npm run e2e              # real browser end-to-end
+cd app && npm run build && npm run acceptance       # the 10 acceptance tests on MP3/FLAC/AAC/AIFF/WAV files
 ```
 
 ## Project structure
@@ -136,7 +147,7 @@ app/                    React + TypeScript application (Vite)
   tests/                WASM integration tests, browser e2e
 stems/                  stem separation service (Python, Demucs) + separation test
 scripts/                WASM build, toolchain fetch, protocol generator
-docs/                   architecture, testing, limitations
+docs/                   architecture, testing, limitations, acceptance report, Persian user guide
 ```
 
 ## Keyboard

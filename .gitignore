@@ -8,3 +8,5 @@ app/tests/e2e/out/
 stems/.venv/
 stems/cache/
 __pycache__/
+app/tests/acceptance/out/
+app/tsconfig.tsbuildinfo
