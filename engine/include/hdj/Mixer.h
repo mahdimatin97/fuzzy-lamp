@@ -12,6 +12,7 @@
 
 #include "Config.h"
 #include "Echo.h"
+#include "Fx.h"
 #include "Filters.h"
 #include "Smoothing.h"
 
@@ -70,6 +71,7 @@ public:
     void setCue(bool on) { cue_ = on; }
     void setAssign(Assign a) { assign_ = a; }
     TempoEcho &echo() { return echo_; }
+    FxUnit &fx() { return fx_; }
     void setEchoBeats(float beats) { echoBeats_ = beats; }
     float echoBeats() const { return echoBeats_; }
     float fader() const { return faderPos_; }
@@ -97,6 +99,7 @@ private:
     DjFilter filter_;
     PeakMeter meter_;
     TempoEcho echo_;
+    FxUnit fx_;
     float echoBeats_ = 0.75f;
 };
 

@@ -33,8 +33,9 @@ one mixer, the roadmap, and the technical risks.
 │ waveform bands (Ph.1) · BPM · beat grid · key ·   │   │ hdj_tests: acceptance tests on real     │
 │ energy · phrases (Ph.4/6)                         │   │ rendered audio · hdj_render: offline mix│
 └───────────────────────────────────────────────────┘   └─────────────────────────────────────────┘
-┌─────── Stem separation service (Ph.7, Python) ────┐
-│ Demucs/HT-Demucs, offline preparation → 4 stems    │
+┌─────── Stem separation service (stems/, Python) ──┐
+│ HTTP on 127.0.0.1:8765 · Demucs htdemucs (CPU/GPU) │
+│ PCM in → vocals/drums/bass/other int16 out, cached │
 └────────────────────────────────────────────────────┘
 ```
 
@@ -137,6 +138,22 @@ plan) and the acceptance tests all execute plans through the same `executePlan`,
 preview is exactly what will happen. Manual moves take over individual parameters; ABORT
 cancels all pending lanes and events and leaves the mix where it is.
 
+### Effects and stems
+
+```
+channel strip … fader → CUT → crossfader → FX unit (post-fader) → transition echo → master
+deck reader: original mix  ──or──  Σ stem[i] × gain[i]  (vocals, drums, bass, other)
+```
+
+Effects run in the engine on the real channel audio; delay/LFO/repeat lengths follow the
+deck tempo every block. Echo, delay and reverb are send-style (their tails continue after OFF);
+the others are inserts with a smoothed wet mix; beat repeat / roll capture from the moment they
+are engaged and loop seamlessly with an exact musical period. Stems are produced offline by
+the local service (≈1.2× real time on a 4-core CPU) — the brief's allowed "offline analysis and
+preparation" path — and are then mixed per sample by the deck, so muting, soloing and the AI's
+vocal swaps act on live audio. Switching between mix and stems restarts the voice with a
+crossfade so the change is immediate and click-free.
+
 ### Track loading
 
 File → `decodeAudioData` (or the built-in AIFF parser) at the engine sample rate → PCM is
@@ -198,8 +215,8 @@ There is exactly **one** engine, **one** mixer and **one** command protocol.
 | 4 | BPM detection + beat grid + downbeat (analysis worker, cached per session), grid editing (shift, ½×/2×, downbeat), quantize, auto beat loops ½–16, beat jump ±4/16, SYNC (tempo + continuous phase lock, double/half time), bar.beat counter, master BPM | **Done** |
 | 5 | Smart Transition engine: planner (`app/src/ai/planner.ts`) with 10 styles, 4/8/16/32 bars or custom seconds, start on next bar / 8-bar phrase / outro, bar-aligned entry (cue, hot cue A for drops, bar 1), tempo sync (×2/½), Camelot key logic (tag keys), rule-based recommendation + confidence; engine support: sample-accurate scheduled deck events, tempo automation, tempo-synced echo; offline preview rendered by a second engine instance and played in the headphones; Smart Switch (Assisted / Semi / Full), GO, Manual Switch, Abort; Manual/AI mode switch | **Done** |
 | 6 | Key detection (`analysis/key.ts`: tuned chroma, KK + Temperley profiles, relative-key tie-break, confidence), energy level 1–10 + per-bar curve and song structure (`analysis/structure.ts`: bar-level novelty on 4/8-bar phrases, intro / verse / chorus / breakdown / build-up / drop / outro), planner phrase matching (incoming main section lands as the transition ends, Build Up & Drop enters on the detected drop, outro start on the detected outro), energy- and key-aware recommendation; UI: section strip, AUTO key in Camelot, energy and current section | **Done** |
-| 7 (next) | Effects (echo, reverb, delay, flanger, phaser, beat repeat, roll, noise, filter, distortion, transient shaper) in the C++ core; offline stem separation (Demucs) + 4-stem playback | |
-| 8 | Library: IndexedDB persistence of analysis, playlists, history, search, settings | |
+| 7 | Effects in the C++ core: one beat-synced FX unit per channel (echo, reverb, delay, flanger, phaser, beat repeat, roll, noise, filter, distortion, transient shaper) with ON / WET / PARAM / BEATS, trails for time-based effects; stem separation: local Python service (`stems/`, Demucs htdemucs, cached), stems loaded into the deck (16-bit) and rebuilt in real time with per-stem gains; vocal swap in AI blends when both decks have stems | **Done** |
+| 8 (next) | Library: IndexedDB persistence of analysis, playlists, history, search, settings | |
 | 9 | Full acceptance testing with real music; native JUCE host (9b) / Electron packaging | |
 
 ---

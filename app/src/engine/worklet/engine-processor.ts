@@ -9,7 +9,7 @@
 
 import type { FromEngine, ProcessorOptions, ToEngine } from '../messages.ts';
 import type { HeadphoneRouting } from '../types.ts';
-import { TrackUpload, WasmEngine } from '../WasmEngine.ts';
+import { StemUpload, TrackUpload, WasmEngine } from '../WasmEngine.ts';
 import { NUM_DECKS } from '../types.ts';
 import { MixerCommand, PROTOCOL_VERSION } from '../protocol.generated.ts';
 
@@ -23,6 +23,8 @@ const now: () => number =
 class EngineProcessor extends AudioWorkletProcessor {
   private engine: WasmEngine | null = null;
   private uploads: TrackUpload[] = [];
+  private stemUploads: StemUpload[] = [];
+  private deckLoadIds: number[] = [0, 0];
   private telemetryInterval = 0;
   private quantaSinceTelemetry = 0;
   private busyMs = 0;
@@ -97,6 +99,16 @@ class EngineProcessor extends AudioWorkletProcessor {
         case 'cancelEvents':
           engine.cancelEvents();
           break;
+        case 'stemsLoad': {
+          if (this.deckLoadIds[msg.deck] !== msg.loadId) {
+            this.post({ type: 'stemsLoaded', deck: msg.deck, loadId: msg.loadId, ok: false });
+            break;
+          }
+          const up = new StemUpload(engine, msg.deck, msg.loadId, msg.data, msg.frames);
+          if (!up.ok) this.post({ type: 'stemsLoaded', deck: msg.deck, loadId: msg.loadId, ok: false });
+          else this.stemUploads.push(up);
+          break;
+        }
         case 'previewLoad': {
           const ptr = engine.previewAlloc(msg.left.length);
           this.preview = { left: msg.left, right: msg.right, ptr, offset: 0, play: msg.play, toMaster: msg.toMaster };
@@ -162,9 +174,20 @@ class EngineProcessor extends AudioWorkletProcessor {
         const up = this.uploads[0];
         if (up.step(UPLOAD_FRAMES_PER_QUANTUM)) {
           this.uploads.shift();
+          this.deckLoadIds[up.deck] = up.loadId;
+          this.stemUploads = this.stemUploads.filter((s) => s.deck !== up.deck); // stale stems
           this.post({ type: 'loaded', deck: up.deck, loadId: up.loadId, frames: up.frames });
         } else if (this.quantaSinceTelemetry === 0) {
           this.post({ type: 'loadProgress', deck: up.deck, loadId: up.loadId, progress: up.progress });
+        }
+      }
+
+      // 1a. stems upload (int16, 4 stems × 2 channels per frame: fewer frames per quantum)
+      if (this.stemUploads.length) {
+        const su = this.stemUploads[0];
+        if (su.step(UPLOAD_FRAMES_PER_QUANTUM / 4)) {
+          this.stemUploads.shift();
+          this.post({ type: 'stemsLoaded', deck: su.deck, loadId: su.loadId, ok: true });
         }
       }
 

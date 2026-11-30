@@ -64,3 +64,17 @@ test('keys are compared as they sound (key shift applied)', () => {
   const raw = compatibility(outDeck({ key: 'Am' }), inDeck({ key: 'Bbm' }));
   assert.ok(raw.key!.score < 0.6 && raw.key!.relation.includes('semitone') && raw.key!.suggestShift === -1, `${raw.key!.relation}, fix ${raw.key!.suggestShift}`);
 });
+
+test('stems: blends swap vocals on the middle downbeat', async () => {
+  const { DeckCommand } = await import('../src/engine/protocol.generated.ts');
+  const p = plan({ frame: 0, sampleRate: SR, out: outDeck({ stemsReady: true }), in: inDeck({ stemsReady: true }), style: 'classic', bars: 8, start: 'nextPhrase', crossfader: -1 });
+  const mute = p.prepare.find((c) => c.kind === 'deck' && c.target === 1 && c.cmd === DeckCommand.SetStemGain);
+  assert.ok(mute && mute.a === 0 && mute.b === 0, 'incoming vocals muted at the start');
+  const swaps = p.events.filter((e) => e.cmd === DeckCommand.SetStemGain && e.label.includes('vocals') && !e.label.includes('reset'));
+  assert.equal(swaps.length, 2);
+  assert.equal(swaps[0].frame, swaps[1].frame, 'both vocal changes on the same frame');
+  const barFrames = (240 / 124) * SR;
+  assert.ok(Math.abs(swaps[0].frame - (p.startFrame + 4 * barFrames)) <= 1, 'swap at bar 5 of an 8-bar transition');
+  const none = plan({ frame: 0, sampleRate: SR, out: outDeck(), in: inDeck(), style: 'classic', bars: 8, start: 'nextPhrase', crossfader: -1 });
+  assert.ok(!none.events.some((e) => e.cmd === DeckCommand.SetStemGain), 'no stem automation without stems');
+});

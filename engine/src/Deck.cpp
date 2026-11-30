@@ -34,6 +34,7 @@ void Deck::load(std::unique_ptr<Track> track) {
     gridBpm_ = 0;
     gridFirst_ = 0;
     syncBend_ = 0;
+    reader_.setStemsEnabled(stemsEnabled_);
 }
 
 void Deck::unload() {
@@ -378,6 +379,28 @@ void Deck::phaseJump(double beats) {
     requestJump(Frames(std::llround(heardPosition() + beats * beatLengthFrames())), true);
 }
 
+// ------------------------------------------------------------------ stems
+
+void Deck::stemsAttached() {
+    if (!track_) return;
+    track_->stemsReady = true;
+    if (stemsEnabled_) setStemsEnabled(true);
+}
+
+void Deck::setStemsEnabled(bool on) {
+    stemsEnabled_ = on;
+    const bool was = reader_.stemsActive();
+    reader_.setStemsEnabled(on);
+    // The stretch voice has consumed audio ahead of the playhead: restart (crossfaded) so the
+    // switch between mix and stems is heard immediately and without a click.
+    if (was != reader_.stemsActive() && playing_ && !pendingStop_)
+        startVoice(desiredVoice(), Frames(std::llround(heardPosition())), jumpFade_);
+}
+
+void Deck::setStemGain(int stem, float g) {
+    if (stem >= 0 && stem < Track::kStems) stemTarget_[stem] = std::clamp(g, 0.0f, 1.0f);
+}
+
 // ------------------------------------------------------------------ tempo & key
 
 void Deck::setTempoRatio(double ratio) { tempoTarget_ = std::clamp(ratio, kMinTempo, kMaxTempo); }
@@ -465,6 +488,15 @@ void Deck::renderChunk(float *outL, float *outR, int n) {
 void Deck::process(float *outL, float *outR, int n) {
     if (!track_ || n <= 0) return;
     maintainStretchQuality();
+    // stem gains glide (~15 ms) per block
+    {
+        const float k = 1.0f - std::exp(-float(n) / (0.015f * float(sampleRate_)));
+        for (int s = 0; s < Track::kStems; ++s) {
+            stemCurrent_[s] += (stemTarget_[s] - stemCurrent_[s]) * k;
+            if (std::fabs(stemTarget_[s] - stemCurrent_[s]) < 1e-4f) stemCurrent_[s] = stemTarget_[s];
+        }
+        reader_.setStemGains(stemCurrent_);
+    }
     if (!playing_) return;
 
     // Smooth tempo changes (pitch fader, bend) over ~20 ms; the platter follows a scratching

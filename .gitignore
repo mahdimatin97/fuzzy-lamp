@@ -5,3 +5,6 @@ dist/
 *.log
 .DS_Store
 app/tests/e2e/out/
+stems/.venv/
+stems/cache/
+__pycache__/

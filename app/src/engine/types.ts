@@ -29,6 +29,9 @@ export interface DeckTelemetry {
   beats: number; // beats since the first downbeat at the heard position
   syncLeader: boolean;
   phaseError: number; // beats, when synced
+  stemsReady: boolean;
+  stemsEnabled: boolean;
+  stemGains: number[]; // vocals, drums, bass, other
 }
 
 export interface MixerTelemetry {
@@ -55,6 +58,7 @@ export interface MixerTelemetry {
   previewPosition: number;
   previewLength: number;
   eventsPending: number;
+  fx: { type: number; on: boolean; wet: number; param: number; beats: number }[];
 }
 
 export type HeadphoneRouting = 'off' | 'split' | 'multichannel';
@@ -109,4 +113,7 @@ export const emptyDeck = (): DeckTelemetry => ({
   beats: 0,
   syncLeader: false,
   phaseError: 0,
+  stemsReady: false,
+  stemsEnabled: false,
+  stemGains: [1, 1, 1, 1],
 });

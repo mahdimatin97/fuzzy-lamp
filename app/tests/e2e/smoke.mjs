@@ -4,7 +4,7 @@
 // Usage: npm run build && npm run e2e   (writes tests/e2e/out/*.png)
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +40,18 @@ wav(fileB, 60, (t) => {
   const s = 0.18 * env * (Math.sin(2 * Math.PI * 261.6 * t) + Math.sin(2 * Math.PI * 329.6 * t) + Math.sin(2 * Math.PI * 392 * t)) + 0.5 * kick(t, 128);
   return [s, s * 0.9];
 });
+
+// --- optional: the real stem separation service (needs stems/.venv with Demucs)
+const venvPython = join(here, '../../../stems/.venv/bin/python');
+let stemServer = null;
+if (existsSync(venvPython)) {
+  stemServer = spawn(venvPython, [join(here, '../../../stems/server.py'), '--port', '8765'], { stdio: 'pipe' });
+  process.on('exit', () => stemServer?.kill());
+  await new Promise((resolve) => {
+    stemServer.stdout.on('data', (d) => String(d).includes('stem service on') && resolve());
+    setTimeout(resolve, 60000);
+  });
+}
 
 // --- serve the production build
 const port = 4300 + Math.floor(Math.random() * 500);
@@ -290,6 +302,39 @@ try {
   check(t.mixer.eq[0][0] === 0 && t.mixer.eq[1][0] === 0, `EQs reset after the bass swap (low A ${t.mixer.eq[0][0]}, low B ${t.mixer.eq[1][0]})`);
   console.log('    plan:', await page.evaluate(() => JSON.stringify(window.hdjSmart?.get().plan?.summary)), await page.locator('.sd-msg').allTextContents());
 
+  // ---- Phase 7: effects and stems (on deck B, which is now on air)
+  await page.getByRole('tab', { name: 'FX & STEMS' }).click();
+  await page.getByRole('combobox', { name: 'FX type B' }).selectOption(String(1)); // REVERB
+  await page.getByRole('button', { name: 'FX on B' }).click();
+  await page.waitForTimeout(400);
+  t = await tel();
+  check(t.mixer.fx[1].type === 1 && t.mixer.fx[1].on, 'reverb engaged on deck B through the FX unit');
+  await page.getByRole('combobox', { name: 'FX type B' }).selectOption(String(6)); // ROLL
+  await page.waitForTimeout(600);
+  t = await tel();
+  check(t.mixer.fx[1].type === 6 && t.decks[1].playing, 'switched to ROLL while playing');
+  await page.getByRole('button', { name: 'FX on B' }).click();
+  if (stemServer) {
+    // the 60 s test track would end during the ~70 s separation: keep deck B looping
+    await page.evaluate(() => window.hdj.loopBeats(1, 8));
+    await page.getByRole('button', { name: 'SEPARATE STEMS' }).last().click();
+    await page.waitForFunction(() => window.hdj.store.get().telemetry.decks[1].stemsReady, null, { timeout: 300000 });
+    check(true, 'deck B separated by the Demucs service and stems loaded into the engine');
+    await page.getByRole('button', { name: 'DRUMS B' }).click(); // enables stems + mutes drums
+    await page.waitForTimeout(500);
+    t = await tel();
+    check(t.decks[1].stemsEnabled && t.decks[1].stemGains[1] === 0 && t.decks[1].stemGains[0] === 1, `stems on, drums muted (gains ${t.decks[1].stemGains.join(' ')})`);
+    await page.keyboard.down('Shift');
+    await page.getByRole('button', { name: 'BASS B' }).click();
+    await page.keyboard.up('Shift');
+    await page.waitForTimeout(600);
+    t = await tel();
+    check(t.decks[1].stemGains.join(',') === '0,0,1,0' && t.decks[1].playing, 'shift-click solos the bass stem while the deck keeps playing');
+    await page.screenshot({ path: join(out, '5-fx-stems.png') });
+  } else {
+    check(true, 'stem service not available here: stem UI only (run stems/server.py to include separation)');
+  }
+
   // emergency cut on B
   await page.locator('.btn-cut').nth(1).click();
   await page.waitForTimeout(300);
@@ -306,6 +351,7 @@ try {
 } finally {
   await browser.close();
   server.kill();
+  stemServer?.kill();
 }
 console.log(failures ? `\n${failures} e2e failure(s)` : '\nall e2e checks passed');
 process.exit(failures ? 1 : 0);

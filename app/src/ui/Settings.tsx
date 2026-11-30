@@ -63,6 +63,23 @@ export function Settings() {
           </dd>
         </div>
       </dl>
+      <h3>Stem separation</h3>
+      <dl className="kv">
+        <div>
+          <dt>Service URL</dt>
+          <dd>
+            <input className="svc-url" defaultValue={s.stemService.url} onBlur={(e) => engine.setStemServiceUrl(e.target.value)} aria-label="Stem service URL" />
+          </dd>
+        </div>
+        <div>
+          <dt>Status</dt>
+          <dd>
+            {s.stemService.status}
+            {s.stemService.model ? ` · ${s.stemService.model} @ ${s.stemService.sampleRate} Hz` : ''}{' '}
+            <button type="button" className="btn-link" onClick={() => void engine.checkStemService()}>check</button>
+          </dd>
+        </div>
+      </dl>
       <h3>Keyboard</h3>
       <dl className="kv">
         {SHORTCUTS.map(([k, v]) => (

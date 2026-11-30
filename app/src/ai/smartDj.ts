@@ -20,7 +20,7 @@ export interface SmartState {
   message: string | null;
   plan: TransitionPlan | null;
   preview: 'idle' | 'rendering' | 'playing' | 'error';
-  bottomTab: 'tracks' | 'smart';
+  bottomTab: 'tracks' | 'smart' | 'fx';
 }
 
 export const smart = createStore<SmartState>({

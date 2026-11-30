@@ -465,3 +465,23 @@ kbd { font-family: var(--mono); background: var(--panel-3); border: 1px solid va
 .section-info { display: flex; align-items: center; gap: 6px; font-size: 10px; min-height: 16px; font-family: var(--mono); }
 .sec-chip { color: #000; font-weight: 800; font-size: 9px; padding: 1px 6px; border-radius: 3px; letter-spacing: 0.06em; font-family: Inter, system-ui, sans-serif; }
 .energy { color: var(--deck); font-weight: 700; }
+
+/* ---------------------------------------------------------------- Phase 7: FX & stems */
+.fxstems { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 6px 12px; flex: 1; min-height: 0; }
+.fxstems-deck { display: flex; gap: 10px; align-items: center; border-left: 2px solid var(--deck); padding-left: 10px; }
+.fxstems-badge { font-weight: 800; color: var(--deck); font-size: 16px; }
+.fxstems-rows { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+.fx-unit, .stems { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fx-unit .knob-wrap { flex-direction: row; gap: 4px; }
+.fx-title { font-size: 9px; font-weight: 800; letter-spacing: 0.15em; color: var(--text-faint); width: 44px; }
+.fxstems select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 4px; font-size: 11px; padding: 3px 4px; }
+.fx-on { font-size: 10px; font-weight: 800; letter-spacing: 0.06em; padding: 5px 10px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel-3); color: var(--text-dim); cursor: pointer; }
+.fx-on.is-on { background: var(--deck); color: #000; border-color: transparent; box-shadow: 0 0 10px color-mix(in srgb, var(--deck) 50%, transparent); }
+.fx-on:disabled { opacity: 0.35; }
+.stem-pad { flex: 1; font-size: 9px; font-weight: 800; letter-spacing: 0.06em; padding: 6px 0; border-radius: 4px; border: 1px solid var(--line); background: var(--panel-3); color: var(--text-faint); cursor: pointer; }
+.stem-pad.is-on { background: color-mix(in srgb, var(--deck) 75%, #000); color: #000; border-color: transparent; }
+.stem-progress { width: 90px; height: 5px; background: var(--panel-3); border-radius: 3px; overflow: hidden; }
+.stem-progress i { display: block; height: 100%; background: var(--deck); }
+.stem-msg { font-size: 10px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stem-msg.err { color: var(--bad); }
+.svc-url { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 3px; font-family: var(--mono); font-size: 10px; width: 180px; }

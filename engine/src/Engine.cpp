@@ -35,7 +35,9 @@ bool Engine::isAutomatable(int id) {
         case MixerCommand::DeckTempo:
         case MixerCommand::EchoSend:
         case MixerCommand::EchoFeedback:
-        case MixerCommand::EchoBeats: return true;
+        case MixerCommand::EchoBeats:
+        case MixerCommand::FxWet:
+        case MixerCommand::FxParam: return true;
         default: return false;
     }
 }
@@ -79,6 +81,11 @@ void Engine::setMixerParam(int id, int channel, float value, bool manual) {
         case MixerCommand::EchoSend: if (ch) m.channel(channel).echo().setSend(value); break;
         case MixerCommand::EchoFeedback: if (ch) m.channel(channel).echo().setFeedback(value); break;
         case MixerCommand::EchoBeats: if (ch) m.channel(channel).setEchoBeats(std::clamp(value, 0.0625f, 8.0f)); break;
+        case MixerCommand::FxType: if (ch) m.channel(channel).fx().setType(FxType(std::clamp(int(value), 0, kFxTypes - 1))); break;
+        case MixerCommand::FxOn: if (ch) m.channel(channel).fx().setOn(value != 0.0f); break;
+        case MixerCommand::FxWet: if (ch) m.channel(channel).fx().setWet(value); break;
+        case MixerCommand::FxParam: if (ch) m.channel(channel).fx().setParam(value); break;
+        case MixerCommand::FxBeats: if (ch) m.channel(channel).fx().setBeats(value); break;
         case MixerCommand::PreviewStop: stopPreview(); break;
         case MixerCommand::PreviewPlay: playPreview(value != 0.0f); break;
         case MixerCommand::ResetMeters:
@@ -127,6 +134,9 @@ void Engine::deckCommand(int deck, int cmd, double a, double b, double c) {
         case DeckCommand::SetSync: e.setSync(deck, a != 0.0); break;
         case DeckCommand::LoopBeats: d.loopBeats(a); break;
         case DeckCommand::BeatJump: d.beatJump(a); break;
+        case DeckCommand::SetStemsEnabled: d.setStemsEnabled(a != 0.0); break;
+        case DeckCommand::SetStemGain: d.setStemGain(int(a), float(b)); break;
+        case DeckCommand::StemsAttached: d.stemsAttached(); break;
     }
 }
 
@@ -195,6 +205,7 @@ void Engine::updateEchoTimes() {
         const Deck &dk = decks_[d];
         const double bpm = dk.hasBeatGrid() ? dk.gridBpm() * std::max(dk.effectiveRate(), 0.25) : 120.0;
         strip.echo().setDelaySeconds(strip.echoBeats() * 60.0 / bpm);
+        strip.fx().setBeatSeconds(60.0 / bpm);
     }
 }
 

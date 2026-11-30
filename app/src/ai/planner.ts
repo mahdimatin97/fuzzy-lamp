@@ -48,6 +48,7 @@ export interface DeckSnapshot {
   keyShift: number;
   energy?: number; // 1..10
   sections?: Section[];
+  stemsReady?: boolean; // separated stems available (Phase 7): enables vocal swaps
 }
 
 export interface PlanRequest {
@@ -354,7 +355,7 @@ export function plan(req: PlanRequest): TransitionPlan {
   const lanes: PlanLane[] = [];
   const deckCmd = (target: number, cmd: number, a = 0, b = 0, c = 0) => prepare.push({ kind: 'deck', target, cmd, a, b, c });
   const mix = (target: number, cmd: number, value: number) => prepare.push({ kind: 'mixer', target, cmd, value });
-  const ev = (t: number, deck: number, cmd: number, label: string, a = 0) => events.push({ frame: F(t), deck, cmd, a, label });
+  const ev = (t: number, deck: number, cmd: number, label: string, a = 0, b = 0) => events.push({ frame: F(t), deck, cmd, a, b, label });
   const lane = (param: number, channel: number, t0: number, t1: number, from: number, to: number, curve: 0 | 1 | 2 = 1) =>
     lanes.push({ param, channel, start: F(t0), end: F(Math.max(t0, t1)), from, to, curve });
 
@@ -494,6 +495,19 @@ export function plan(req: PlanRequest): TransitionPlan {
     case 'manual':
       summary.push('prepared: incoming synced and cued — perform the transition with the mixer');
       break;
+  }
+  // Stems (Phase 7): when both decks are separated, vocals never overlap — the incoming vocal
+  // stem stays muted until the swap point, where the outgoing vocal drops out.
+  const vocalStyles: TransitionStyle[] = ['smooth', 'classic', 'beatsync', 'bassswap', 'filter', 'long'];
+  if (out.stemsReady && inc.stemsReady && vocalStyles.includes(req.style)) {
+    const swapAt = T + Math.max(1, Math.round(bars / 2)) * barSec;
+    deckCmd(o, DeckCommand.SetStemsEnabled, 1);
+    deckCmd(n, DeckCommand.SetStemsEnabled, 1);
+    deckCmd(n, DeckCommand.SetStemGain, 0, 0);
+    ev(swapAt, o, DeckCommand.SetStemGain, 'outgoing vocals out', 0, 0);
+    ev(swapAt, n, DeckCommand.SetStemGain, 'incoming vocals in', 0, 1);
+    ev(endT + 0.15, o, DeckCommand.SetStemGain, 'reset outgoing vocals', 0, 1);
+    summary.push(`vocal swap on the downbeat at bar ${Math.max(1, Math.round(bars / 2)) + 1} (stems): never two vocals at once`);
   }
   if (req.style !== 'manual' && !(req.style === 'long' && Math.abs(inTempo - 1) > 0.002)) {
     ev(endT + 0.02, n, DeckCommand.SetSync, 'incoming becomes the master', 0);

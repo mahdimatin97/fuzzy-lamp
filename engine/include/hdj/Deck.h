@@ -100,6 +100,15 @@ public:
     double syncBend() const { return syncBend_; }
     void phaseJump(double beats);  // seamless jump by a fraction of a beat (phase alignment)
 
+    // --- stems (vocals 0, drums 1, bass 2, other 3)
+    Track *track() { return track_.get(); }
+    void stemsAttached();                 // stems of the loaded track are filled and ready
+    void setStemsEnabled(bool on);         // play from stems (crossfaded switch) or the original mix
+    void setStemGain(int stem, float g);   // 0..1, smoothed
+    bool stemsReady() const { return track_ && track_->stemsReady; }
+    bool stemsEnabled() const { return stemsEnabled_; }
+    float stemGain(int s) const { return (s >= 0 && s < Track::kStems) ? stemTarget_[s] : 0.0f; }
+
     // Renders and ADDS n (<= kMaxBlock) frames into outL/outR.
     void process(float *outL, float *outR, int n);
 
@@ -161,6 +170,11 @@ private:
     double gridBpm_ = 0.0, gridFirst_ = 0.0;  // first beat in frames
     bool quantize_ = false;
     double syncBend_ = 0.0;
+
+    // Stems
+    bool stemsEnabled_ = false;
+    float stemTarget_[Track::kStems] = {1, 1, 1, 1};
+    float stemCurrent_[Track::kStems] = {1, 1, 1, 1};
 
     float gainCur_[kMaxBlock];
     float gainOld_[kMaxBlock];

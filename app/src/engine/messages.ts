@@ -13,7 +13,9 @@ export type ToEngine =
   | { type: 'cancelAutomation'; param: number; channel: number }
   | { type: 'schedule'; events: { frame: number; deck: number; cmd: number; a?: number; b?: number; c?: number }[] }
   | { type: 'cancelEvents' }
-  | { type: 'previewLoad'; left: Float32Array; right: Float32Array; play: boolean; toMaster: boolean };
+  | { type: 'previewLoad'; left: Float32Array; right: Float32Array; play: boolean; toMaster: boolean }
+  // int16 planar [stem][channel][frame] for the track currently on `deck` (must match loadId)
+  | { type: 'stemsLoad'; deck: number; loadId: number; data: Int16Array; frames: number };
 
 export type FromEngine =
   | { type: 'ready'; sampleRate: number; protocolVersion: number; memoryBytes: number }
@@ -23,7 +25,8 @@ export type FromEngine =
   | { type: 'loadFailed'; deck: number; loadId: number; reason: string }
   | { type: 'telemetry'; telemetry: EngineTelemetry }
   | { type: 'automated'; requestId: number; accepted: number; rejected: number; startFrame: number }
-  | { type: 'previewReady'; seconds: number };
+  | { type: 'previewReady'; seconds: number }
+  | { type: 'stemsLoaded'; deck: number; loadId: number; ok: boolean };
 
 export interface ProcessorOptions {
   wasmBytes: ArrayBuffer;

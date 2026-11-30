@@ -27,6 +27,7 @@ export interface DeckInfo {
   grid: BeatGrid | null;
   gridSource: 'auto' | 'tag' | 'tap' | 'edit' | null;
   analyzing: boolean;
+  stems: { status: 'none' | 'separating' | 'uploading' | 'ready' | 'error'; progress: number; error?: string };
   key: KeyResult | null; // detected key
   structure: StructureResult | null; // energy level + sections
   loading: null | { stage: 'reading' | 'decoding' | 'uploading'; progress: number; name: string };
@@ -52,6 +53,7 @@ export interface EngineState {
   memoryBytes: number;
   headphones: HeadphoneRouting;
   maxOutputChannels: number;
+  stemService: { url: string; status: 'unknown' | 'online' | 'offline'; model?: string; sampleRate?: number };
   telemetry: EngineTelemetry;
   telemetryAt: number; // performance.now() when telemetry arrived
   decks: DeckInfo[];
@@ -86,11 +88,12 @@ const emptyTelemetry = (): EngineTelemetry => ({
     previewPosition: 0,
     previewLength: 0,
     eventsPending: 0,
+    fx: Array.from({ length: NUM_DECKS }, () => ({ type: 0, on: false, wet: 0.5, param: 0.5, beats: 0.5 })),
   },
   dsp: { load: 0, peakLoad: 0, overloads: 0 },
 });
 
-const emptyDeckInfo = (): DeckInfo => ({ meta: null, file: null, waveform: null, grid: null, gridSource: null, analyzing: false, key: null, structure: null, loading: null, error: null, loadId: 0 });
+const emptyDeckInfo = (): DeckInfo => ({ meta: null, file: null, waveform: null, grid: null, gridSource: null, analyzing: false, stems: { status: 'none', progress: 0 }, key: null, structure: null, loading: null, error: null, loadId: 0 });
 
 interface CachedAnalysis {
   waveform: WaveformData | null;
@@ -118,6 +121,7 @@ export class EngineClient {
     memoryBytes: 0,
     headphones: 'off',
     maxOutputChannels: 2,
+    stemService: { url: 'http://127.0.0.1:8765', status: 'unknown' },
     telemetry: emptyTelemetry(),
     telemetryAt: 0,
     decks: Array.from({ length: NUM_DECKS }, emptyDeckInfo),
@@ -140,6 +144,7 @@ export class EngineClient {
   private nextAutomationId = 1;
   private previewReadyResolve: (() => void) | null = null;
   private previewId = 0;
+  private stemWaiters = new Map<string, (ok: boolean) => void>();
   private automationWaiters = new Map<number, (r: { accepted: number; rejected: number; startFrame: number }) => void>();
 
   // ------------------------------------------------------------------ lifecycle
@@ -327,6 +332,10 @@ export class EngineClient {
         this.automationWaiters.get(msg.requestId)?.(msg);
         this.automationWaiters.delete(msg.requestId);
         break;
+      case 'stemsLoaded':
+        this.stemWaiters.get(`${msg.deck}:${msg.loadId}`)?.(msg.ok);
+        this.stemWaiters.delete(`${msg.deck}:${msg.loadId}`);
+        break;
       case 'previewReady':
         this.previewReadyResolve?.();
         this.previewReadyResolve = null;
@@ -492,6 +501,113 @@ export class EngineClient {
     }
   }
 
+  // ---- effects (beat FX unit per channel)
+  setFx(ch: number, patch: Partial<{ type: number; on: boolean; wet: number; param: number; beats: number }>) {
+    if (patch.type !== undefined) this.mixer(MixerCommand.FxType, ch, patch.type);
+    if (patch.wet !== undefined) this.mixer(MixerCommand.FxWet, ch, patch.wet);
+    if (patch.param !== undefined) this.mixer(MixerCommand.FxParam, ch, patch.param);
+    if (patch.beats !== undefined) this.mixer(MixerCommand.FxBeats, ch, patch.beats);
+    if (patch.on !== undefined) this.mixer(MixerCommand.FxOn, ch, patch.on ? 1 : 0);
+  }
+
+  // ---- stems
+  setStemsEnabled(d: number, on: boolean) { this.deck(d, DeckCommand.SetStemsEnabled, on ? 1 : 0); }
+  setStemGain(d: number, stem: number, gain: number) { this.deck(d, DeckCommand.SetStemGain, stem, gain); }
+
+  setStemServiceUrl(url: string) {
+    this.store.set((s) => ({ stemService: { ...s.stemService, url: url.replace(/\/$/, ''), status: 'unknown' } }));
+    void this.checkStemService();
+  }
+
+  async checkStemService(): Promise<boolean> {
+    const { url } = this.store.get().stemService;
+    try {
+      const r = await fetch(`${url}/health`, { signal: AbortSignal.timeout(4000) });
+      const j = await r.json();
+      this.store.set((s) => ({ stemService: { ...s.stemService, status: 'online', model: j.model, sampleRate: j.sampleRate } }));
+      return true;
+    } catch {
+      this.store.set((s) => ({ stemService: { ...s.stemService, status: 'offline' } }));
+      return false;
+    }
+  }
+
+  /**
+   * Separates the track on a deck into vocals / drums / bass / other with the local stem
+   * service (Demucs) and loads the stems into the deck. Offline preparation: playback goes on.
+   */
+  async separateStems(deck: number): Promise<void> {
+    const ctx = this.ctx;
+    const info = this.store.get().decks[deck];
+    if (!ctx || !info.file) throw new Error('load a track first');
+    const loadId = info.loadId;
+    const set = (stems: DeckInfo['stems']) => this.patchDeck(deck, (d) => (d.loadId === loadId ? { stems } : {}));
+    try {
+      if (!(await this.checkStemService())) throw new Error(`stem service not reachable at ${this.store.get().stemService.url} (start: python stems/server.py)`);
+      const { url, sampleRate: modelRate = 44100 } = this.store.get().stemService;
+      set({ status: 'separating', progress: 0 });
+      // decode again and resample to the model rate (the engine copy lives in the worklet)
+      const audio = await decodeAudioFile(ctx, await info.file.arrayBuffer());
+      const resample = async (chs: Float32Array[], from: number, to: number) => {
+        if (from === to) return chs;
+        const frames = Math.round((chs[0].length * to) / from);
+        const off = new OfflineAudioContext({ numberOfChannels: chs.length, length: frames, sampleRate: to });
+        const buf = new AudioBuffer({ numberOfChannels: chs.length, length: chs[0].length, sampleRate: from });
+        chs.forEach((c, i) => buf.copyToChannel(c, i));
+        const src = new AudioBufferSourceNode(off, { buffer: buf });
+        src.connect(off.destination);
+        src.start();
+        const out = await off.startRendering();
+        return chs.map((_, i) => out.getChannelData(i).slice());
+      };
+      const [l, r] = await resample([audio.left, audio.right], audio.sampleRate, modelRate);
+      const inter = new Float32Array(l.length * 2);
+      for (let i = 0; i < l.length; i++) {
+        inter[2 * i] = l[i];
+        inter[2 * i + 1] = r[i];
+      }
+      const job = await (await fetch(`${url}/jobs?sampleRate=${modelRate}`, { method: 'POST', body: inter, headers: { 'Content-Type': 'application/octet-stream' } })).json();
+      this.log('info', `deck ${'AB'[deck]}: stem separation started (${(l.length / modelRate).toFixed(0)} s of audio)`);
+      for (;;) {
+        await new Promise((res) => setTimeout(res, 1000));
+        const st = await (await fetch(`${url}/jobs/${job.id}`)).json();
+        if (st.status === 'error') throw new Error(st.error);
+        set({ status: 'separating', progress: st.progress ?? 0 });
+        if (st.status === 'done') break;
+        if (this.store.get().decks[deck].loadId !== loadId) return; // track changed meanwhile
+      }
+      const raw = new Int16Array(await (await fetch(`${url}/jobs/${job.id}/stems`)).arrayBuffer());
+      const srcFrames = raw.length / 8;
+      set({ status: 'uploading', progress: 1 });
+      // to the engine rate, back to int16 planar
+      const outFrames = Math.round((srcFrames * ctx.sampleRate) / modelRate);
+      const data = new Int16Array(outFrames * 8);
+      for (let s = 0; s < 4; s++) {
+        const chs = [0, 1].map((c) => {
+          const f = new Float32Array(srcFrames);
+          const seg = raw.subarray((s * 2 + c) * srcFrames, (s * 2 + c + 1) * srcFrames);
+          for (let i = 0; i < srcFrames; i++) f[i] = seg[i] / 32768;
+          return f;
+        });
+        const res = await resample(chs, modelRate, ctx.sampleRate);
+        res.forEach((ch, c) => {
+          const dst = data.subarray((s * 2 + c) * outFrames, (s * 2 + c + 1) * outFrames);
+          for (let i = 0; i < outFrames && i < ch.length; i++) dst[i] = Math.max(-32768, Math.min(32767, Math.round(ch[i] * 32768)));
+        });
+      }
+      const done = new Promise<boolean>((res) => this.stemWaiters.set(`${deck}:${loadId}`, res));
+      this.send({ type: 'stemsLoad', deck, loadId, data, frames: outFrames }, [data.buffer]);
+      if (!(await done)) throw new Error('the deck changed track or the engine is out of memory');
+      set({ status: 'ready', progress: 1 });
+      this.log('info', `deck ${'AB'[deck]}: stems ready (vocals, drums, bass, other)`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({ status: 'error', progress: 0, error: message });
+      this.log('error', `deck ${'AB'[deck]}: stems — ${message}`);
+      throw err;
+    }
+  }
+
   eject(d: number) {
     this.deck(d, DeckCommand.Unload);
     this.patchDeck(d, () => emptyDeckInfo());
@@ -587,6 +703,7 @@ export class EngineClient {
       keyShift: t.keyShift,
       energy: info.structure?.energyLevel,
       sections: info.structure?.sections,
+      stemsReady: t.stemsReady,
     };
   }
 

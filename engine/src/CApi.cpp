@@ -91,6 +91,9 @@ double hdj_deck_query(void *engine, int deck, int what, int index) {
         case DeckQuery::Beats: return d.heardBeats();
         case DeckQuery::SyncLeader: return e.isLeader(deck);
         case DeckQuery::PhaseError: return e.phaseError(deck);
+        case DeckQuery::StemsReady: return d.stemsReady();
+        case DeckQuery::StemsEnabled: return d.stemsEnabled();
+        case DeckQuery::StemGain: return d.stemGain(index);
     }
     return 0.0;
 }
@@ -135,6 +138,11 @@ double hdj_mixer_query(void *engine, int what, int channel) {
         case MixerQuery::PreviewPosition: return e.previewPosition();
         case MixerQuery::PreviewLength: return e.previewLength();
         case MixerQuery::EventsPending: return e.eventsPending();
+        case MixerQuery::FxType: return ch ? int(m.channel(channel).fx().type()) : 0.0;
+        case MixerQuery::FxOn: return ch ? m.channel(channel).fx().on() : 0.0;
+        case MixerQuery::FxWet: return ch ? m.channel(channel).fx().wet() : 0.0;
+        case MixerQuery::FxParam: return ch ? m.channel(channel).fx().param() : 0.0;
+        case MixerQuery::FxBeats: return ch ? m.channel(channel).fx().beats() : 0.0;
     }
     return 0.0;
 }
@@ -159,6 +167,22 @@ int hdj_event_add(void *engine, double frame, int deck, int cmd, double a, doubl
 }
 void hdj_events_cancel(void *engine) { host(engine)->engine.cancelEvents(); }
 float *hdj_preview_alloc(void *engine, int frames) { return host(engine)->engine.allocatePreview(frames); }
+
+int hdj_deck_stems_alloc(void *engine, int deck) {
+    if (!validDeck(deck)) return 0;
+    Track *t = host(engine)->engine.deck(deck).track();
+    return t && t->allocateStems() ? 1 : 0;
+}
+int16_t *hdj_deck_stem_channel(void *engine, int deck, int stem, int channel) {
+    if (!validDeck(deck) || stem < 0 || stem >= Track::kStems || channel < 0 || channel > 1) return nullptr;
+    Track *t = host(engine)->engine.deck(deck).track();
+    return t ? t->stem[stem][channel] : nullptr;
+}
+double hdj_deck_frames(void *engine, int deck) {
+    if (!validDeck(deck)) return 0;
+    Track *t = host(engine)->engine.deck(deck).track();
+    return t ? double(t->frames) : 0.0;
+}
 
 void *hdj_alloc(int bytes) { return std::malloc(size_t(bytes)); }
 void hdj_free(void *p) { std::free(p); }

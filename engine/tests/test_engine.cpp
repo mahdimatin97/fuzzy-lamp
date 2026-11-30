@@ -857,6 +857,184 @@ void testTempoAutomation() {
     CHECK(std::fabs(e.deck(1).tempoRatio() - 1.06) < 1e-6, "tempo ramp done (%.4f)", e.deck(1).tempoRatio());
 }
 
+// ============================================================================ Phase 7: effects & stems
+
+struct FxRig {
+    Engine e{SR};
+    explicit FxRig(std::unique_ptr<Track> t, bool play = true) {
+        e.deck(0).load(std::move(t));
+        e.deck(0).setBeatGrid(120, 0.0);
+        e.mixer().setCrossfader(-1);
+        if (play) e.deck(0).play();
+    }
+    void fx(int type, float wet, float param, float beats) {
+        e.setMixerParam(22, 0, float(type), true);
+        e.setMixerParam(24, 0, wet, true);
+        e.setMixerParam(25, 0, param, true);
+        e.setMixerParam(26, 0, beats, true);
+    }
+    void on(bool v) { e.setMixerParam(23, 0, v ? 1.0f : 0.0f, true); }
+};
+
+bool finiteAndBounded(const Stereo &s) {
+    for (size_t i = 0; i < s.size(); ++i)
+        if (!std::isfinite(s.l[i]) || std::fabs(s.l[i]) > 0.97f) return false;
+    return true;
+}
+
+void testFxEchoDelayReverb() {
+    for (int type : {0, 2}) {  // echo (ping-pong), delay
+        FxRig r(clickTrack(30, 0.5, 1000, 20));  // a click every 2 s
+        r.fx(type, 1.0f, 0.3f, 0.5f);             // 1/2 beat @120 = 0.25 s
+        r.on(true);
+        Stereo o = render(r.e, 1.4);
+        const auto on = onsets(o.l, 0.02);
+        CHECK(on.size() >= 2 && std::fabs((on[1] - on[0]) - 0.25) < 0.01, "%s repeats 1/2 beat later (%.3f s)", type ? "delay" : "echo", on.size() >= 2 ? on[1] - on[0] : -1);
+        CHECK(finiteAndBounded(o), "output finite and within the ceiling");
+    }
+    FxRig r(clickTrack(30, 0.5, 1000, 20));
+    r.fx(1, 1.0f, 0.6f, 1.0f);
+    r.on(true);
+    Stereo wet = render(r.e, 1.2);
+    const double tail = rms(wet.l, size_t(0.62 * SR), size_t(0.9 * SR));
+    CHECK(tail > 0.003, "reverb tail after the click (rms %.4f)", tail);
+    r.on(false);  // trails: switching off keeps the tail ringing
+    Stereo after = render(r.e, 0.3);
+    CHECK(rms(after.l, 0, size_t(0.05 * SR)) > 0.0005, "reverb trail continues after OFF");
+    save("p7_reverb", wet);
+}
+
+void testFxModulation() {
+    // white-ish noise source: notch sweeps show up as level changes at a fixed frequency
+    for (int type : {3, 4}) {
+        FxRig r(makeTrack(SR, 20, [](double t, int) {
+            uint32_t x = uint32_t(t * SR) * 2654435761u;
+            return float(((x >> 8) & 0xffff) / 32768.0 - 1.0) * 0.3f;
+        }));
+        r.fx(type, 1.0f, 0.5f, 2.0f);  // LFO period 1 s
+        r.on(true);
+        Stereo o = render(r.e, 2.0);
+        double lo = 1e9, hi = 0;
+        for (double t = 0.5; t < 1.5; t += 0.05) {
+            const double p = powerAt(o, t, t + 0.05, 1000);
+            lo = std::min(lo, p);
+            hi = std::max(hi, p);
+        }
+        CHECK(10 * std::log10(hi / lo) > 6, "%s sweeps notches through 1 kHz (%.1f dB swing)", type == 3 ? "flanger" : "phaser", 10 * std::log10(hi / lo));
+        CHECK(finiteAndBounded(o), "output finite and within the ceiling");
+    }
+}
+
+void testFxRepeatRoll() {
+    // a tone whose pitch rises continuously: any repetition is detectable
+    auto chirp = []() { return makeTrack(SR, 20, [](double t, int) { return float(0.5 * std::sin(2 * M_PI * (200 * t + 40 * t * t))); }); };
+    for (int type : {6, 5}) {
+        FxRig r(chirp());
+        r.fx(type, 1.0f, type == 5 ? 0.6f : 0.0f, 0.5f);  // 0.25 s slices
+        render(r.e, 1.0);
+        r.on(true);
+        Stereo o = render(r.e, 1.5);
+        // after the capture, segments 0.25 s apart are identical (looped slice) up to the repeat gain
+        const size_t a = size_t(0.30 * SR), b = size_t(0.55 * SR), len = size_t(0.2 * SR);
+        double num = 0, da = 0, db = 0;
+        for (size_t i = 0; i < len; ++i) {
+            num += double(o.l[a + i]) * o.l[b + i];
+            da += double(o.l[a + i]) * o.l[a + i];
+            db += double(o.l[b + i]) * o.l[b + i];
+        }
+        const double corr = num / std::sqrt(da * db + 1e-12);
+        CHECK(corr > 0.98, "%s loops the captured slice (correlation %.3f)", type == 6 ? "roll" : "beat repeat", corr);
+        if (type == 5) CHECK(std::sqrt(db / da) < 0.85, "beat repeat decays each repeat (%.2f)", std::sqrt(db / da));
+        else CHECK(std::fabs(std::sqrt(db / da) - 1) < 0.05, "roll repeats at full level");
+        r.on(false);
+        Stereo back = render(r.e, 0.5);
+        CHECK(maxSecondDiff(back.l, 0, back.size()) < 0.05, "release back to the live track is click-free");
+    }
+}
+
+void testFxNoiseFilterDistortionTransient() {
+    {  // noise works even on a stopped deck (risers over silence)
+        FxRig r(sineTrack(SR, 10, 440), false);
+        r.fx(7, 1.0f, 0.8f, 1.0f);
+        r.on(true);
+        Stereo o = render(r.e, 0.5);
+        CHECK(rms(o.l, size_t(0.1 * SR), o.size()) > 0.01, "noise generator audible");
+    }
+    {  // filter: low-pass end removes a 5 kHz tone
+        FxRig r(sineTrack(SR, 10, 5000, 0.4f));
+        Stereo dry = render(r.e, 0.5);
+        r.fx(8, 1.0f, 0.1f, 1.0f);
+        r.on(true);
+        Stereo wet = render(r.e, 0.8);
+        const double d = 10 * std::log10(powerAt(wet, 0.4, 0.8, 5000) / powerAt(dry, 0.1, 0.5, 5000));
+        CHECK(d < -20, "FX filter low-pass cuts 5 kHz by %.1f dB", d);
+    }
+    {  // distortion: adds odd harmonics
+        FxRig r(sineTrack(SR, 10, 220, 0.4f));
+        r.fx(9, 1.0f, 0.7f, 1.0f);
+        r.on(true);
+        Stereo o = render(r.e, 0.8);
+        const double h3 = 10 * std::log10(powerAt(o, 0.3, 0.8, 660) / powerAt(o, 0.3, 0.8, 220));
+        CHECK(h3 > -25, "distortion 3rd harmonic at %.1f dB", h3);
+        CHECK(finiteAndBounded(o), "distortion output bounded");
+    }
+    {  // transient shaper: boosts / softens attacks
+        auto hits = []() {
+            return makeTrack(SR, 20, [](double t, int) {
+                const double ph = std::fmod(t, 0.5);
+                return float((0.15 + 0.35 * std::exp(-ph * 60)) * std::sin(2 * M_PI * 150 * t));
+            });
+        };
+        auto attackRatio = [&](float param) {
+            FxRig r(hits());
+            r.fx(10, 1.0f, param, 1.0f);
+            r.on(true);
+            Stereo o = render(r.e, 1.2);
+            const size_t lat = size_t(r.e.mixer().limiter().latencyFrames());
+            return peak(o, size_t(0.5 * SR) + lat, size_t(0.52 * SR) + lat) / peak(o, size_t(0.8 * SR) + lat, size_t(0.95 * SR) + lat);
+        };
+        const double neutral = attackRatio(0.5), punch = attackRatio(1.0), soft = attackRatio(0.0);
+        CHECK(punch > neutral * 1.3 && soft < neutral * 0.85, "transient shaper attack/sustain ratio: soft %.2f, neutral %.2f, punch %.2f", soft, neutral, punch);
+    }
+}
+
+void testStems() {
+    // four stems with distinct tones; the "mix" is their sum
+    const double f[4] = {880, 220, 55, 440};  // vocals, drums, bass, other
+    auto t = makeTrack(SR, 10, [&](double tt, int) {
+        double v = 0;
+        for (double hz : f) v += 0.12 * std::sin(2 * M_PI * hz * tt);
+        return float(v);
+    });
+    Track *raw = t.get();
+    Engine e(SR);
+    e.deck(0).load(std::move(t));
+    CHECK(raw->allocateStems(), "stems allocated");
+    for (int s = 0; s < 4; ++s)
+        for (Frames i = 0; i < raw->frames; ++i) {
+            const int16_t v = int16_t(std::lround(0.12 * std::sin(2 * M_PI * f[s] * double(i) / SR) * 32767));
+            raw->stem[s][0][i] = raw->stem[s][1][i] = v;
+        }
+    e.deck(0).stemsAttached();
+    e.mixer().setCrossfader(-1);
+    e.deck(0).play();
+    render(e, 0.5);
+    e.deck(0).setStemsEnabled(true);
+    e.deck(0).setStemGain(0, 0.0f);  // vocals out
+    Stereo o = render(e, 1.0);
+    save("p7_stems_vocals_out", o);
+    const double voc = powerAt(o, 0.4, 1.0, 880), other = powerAt(o, 0.4, 1.0, 440), bass = powerAt(o, 0.4, 1.0, 55);
+    CHECK(voc < other * 1e-4 && bass > 1e-4, "vocal stem removed, other stems intact (vocals %.2e, other %.2e)", voc, other);
+    CHECK(maxSecondDiff(o.l, 0, o.size()) < 0.02, "switching mix -> stems and muting a stem is click-free");
+    e.deck(0).setStemGain(0, 1.0f);
+    e.deck(0).setStemGain(1, 0.0f);
+    e.deck(0).setStemGain(2, 0.0f);
+    e.deck(0).setStemGain(3, 0.0f);
+    Stereo a = render(e, 1.0);
+    CHECK(powerAt(a, 0.4, 1.0, 880) > 5e-4 && powerAt(a, 0.4, 1.0, 220) < 1e-7, "acapella: only the vocal stem plays (880 Hz %.2e, 220 Hz %.2e, 440 Hz %.2e)",
+          powerAt(a, 0.4, 1.0, 880), powerAt(a, 0.4, 1.0, 220), powerAt(a, 0.4, 1.0, 440));
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -898,6 +1076,11 @@ int main(int argc, char **argv) {
         {"P5: tempo echo with tail (echo out)", testEchoOut},
         {"P5: preview clip in headphones", testPreviewClip},
         {"P5: tempo automation", testTempoAutomation},
+        {"P7: echo / delay / reverb (with trails)", testFxEchoDelayReverb},
+        {"P7: flanger / phaser", testFxModulation},
+        {"P7: beat repeat / roll", testFxRepeatRoll},
+        {"P7: noise / filter / distortion / transient", testFxNoiseFilterDistortionTransient},
+        {"P7: stem playback and per-stem gains", testStems},
     };
     for (auto &t : tests) {
         const int before = failures();

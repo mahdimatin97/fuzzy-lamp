@@ -2,7 +2,7 @@
 // Runs inside the AudioWorklet in the app, and directly in Node for integration tests.
 // Pure TypeScript, no DOM APIs.
 
-import { DeckQuery, MixerCommand, MixerQuery, PROTOCOL_VERSION } from './protocol.generated.ts';
+import { DeckCommand, DeckQuery, MixerCommand, MixerQuery, PROTOCOL_VERSION } from './protocol.generated.ts';
 import { NUM_DECKS, NUM_HOT_CUES, type DeckTelemetry, type MixerTelemetry } from './types.ts';
 
 interface HdjExports {
@@ -29,6 +29,9 @@ interface HdjExports {
   hdj_event_add(engine: number, frame: number, deck: number, cmd: number, a: number, b: number, c: number): number;
   hdj_events_cancel(engine: number): void;
   hdj_preview_alloc(engine: number, frames: number): number;
+  hdj_deck_stems_alloc(engine: number, deck: number): number;
+  hdj_deck_stem_channel(engine: number, deck: number, stem: number, channel: number): number;
+  hdj_deck_frames(engine: number, deck: number): number;
 }
 
 // The engine is built against WASI libc; it never does I/O, but libc references a few
@@ -148,6 +151,17 @@ export class WasmEngine {
     return new Float32Array(this.x.memory.buffer, ptr + channel * frames * 4, frames);
   }
 
+  // ---- stems (vocals, drums, bass, other) for the track on a deck
+  deckFrames(deck: number): number {
+    return this.x.hdj_deck_frames(this.handle, deck);
+  }
+  stemsAlloc(deck: number): boolean {
+    return this.x.hdj_deck_stems_alloc(this.handle, deck) === 1;
+  }
+  stemChannel(deck: number, stem: number, channel: number): Int16Array {
+    return new Int16Array(this.x.memory.buffer, this.x.hdj_deck_stem_channel(this.handle, deck, stem, channel), this.deckFrames(deck));
+  }
+
   // ---- track upload (see TrackUpload)
   createTrack(frames: number, sampleRate: number): number {
     return this.x.hdj_track_create(frames, sampleRate);
@@ -193,6 +207,9 @@ export class WasmEngine {
       beats: q(DeckQuery.Beats),
       syncLeader: q(DeckQuery.SyncLeader) !== 0,
       phaseError: q(DeckQuery.PhaseError),
+      stemsReady: q(DeckQuery.StemsReady) !== 0,
+      stemsEnabled: q(DeckQuery.StemsEnabled) !== 0,
+      stemGains: [0, 1, 2, 3].map((i) => q(DeckQuery.StemGain, i)),
     };
   }
 
@@ -237,6 +254,13 @@ export class WasmEngine {
       previewPosition: q(MixerQuery.PreviewPosition),
       previewLength: q(MixerQuery.PreviewLength),
       eventsPending: q(MixerQuery.EventsPending),
+      fx: automated.map((_, d) => ({
+        type: q(MixerQuery.FxType, d),
+        on: q(MixerQuery.FxOn, d) !== 0,
+        wet: q(MixerQuery.FxWet, d),
+        param: q(MixerQuery.FxParam, d),
+        beats: q(MixerQuery.FxBeats, d),
+      })),
     };
     this.mixerCommand(MixerCommand.ResetMeters);
     return t;
@@ -295,5 +319,48 @@ export class TrackUpload {
   cancel(): void {
     if (this.track) this.engine.destroyTrack(this.track);
     this.track = 0;
+  }
+}
+
+/** Copies separated stems (int16 planar [stem][channel][frame]) into a deck in bounded chunks. */
+export class StemUpload {
+  readonly deck: number;
+  readonly loadId: number;
+  private readonly data: Int16Array;
+  private readonly frames: number;
+  private readonly engine: WasmEngine;
+  private offset = 0;
+  readonly ok: boolean;
+
+  constructor(engine: WasmEngine, deck: number, loadId: number, data: Int16Array, frames: number) {
+    this.engine = engine;
+    this.deck = deck;
+    this.loadId = loadId;
+    this.data = data;
+    this.frames = frames;
+    this.ok = engine.stemsAlloc(deck);
+  }
+
+  /** Returns true when all stems are copied and the deck has been told they are ready. */
+  step(maxFrames: number): boolean {
+    if (!this.ok) return true;
+    const deckFrames = this.engine.deckFrames(this.deck);
+    const n = Math.min(maxFrames, deckFrames - this.offset);
+    if (n > 0) {
+      for (let s = 0; s < 4; s++)
+        for (let c = 0; c < 2; c++) {
+          const view = this.engine.stemChannel(this.deck, s, c);
+          const src = this.data.subarray((s * 2 + c) * this.frames, (s * 2 + c + 1) * this.frames);
+          const avail = Math.max(0, Math.min(n, this.frames - this.offset));
+          view.set(src.subarray(this.offset, this.offset + avail), this.offset);
+          if (avail < n) view.fill(0, this.offset + avail, this.offset + n);
+        }
+      this.offset += n;
+    }
+    if (this.offset >= deckFrames) {
+      this.engine.deckCommand(this.deck, DeckCommand.StemsAttached);
+      return true;
+    }
+    return false;
   }
 }

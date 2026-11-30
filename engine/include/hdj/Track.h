@@ -4,6 +4,7 @@
 #include "Config.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <new>
 
@@ -31,7 +32,24 @@ struct Track {
         t->sampleRate = sr;
         return t;
     }
-    ~Track() { std::free(left); std::free(right); }
+    // Optional separated stems (vocals, drums, bass, other), 16-bit planar, same length.
+    static constexpr int kStems = 4;
+    int16_t *stem[kStems][2] = {};
+    bool stemsReady = false;
+    bool allocateStems() {
+        for (int s = 0; s < kStems; ++s)
+            for (int c = 0; c < 2; ++c) {
+                if (!stem[s][c]) stem[s][c] = static_cast<int16_t *>(std::malloc(size_t(frames) * sizeof(int16_t)));
+                if (!stem[s][c]) return false;
+            }
+        return true;
+    }
+    ~Track() {
+        std::free(left);
+        std::free(right);
+        for (auto &s : stem)
+            for (auto *p : s) std::free(p);
+    }
     Track(const Track &) = delete;
     Track &operator=(const Track &) = delete;
 
@@ -88,8 +106,25 @@ public:
     LoopRegion &loop() { return loop_; }
     const LoopRegion &loop() const { return loop_; }
 
+    // Stem playback: when enabled, the track is rebuilt from its stems with per-stem gains.
+    void setStemsEnabled(bool on) { stemsOn_ = on; }
+    bool stemsActive() const { return stemsOn_ && track_ && track_->stemsReady; }
+    void setStemGains(const float *g) {
+        for (int s = 0; s < Track::kStems; ++s) stemGain_[s] = g[s] * (1.0f / 32768.0f);
+    }
+
     inline void raw(Frames i, float &l, float &r) const {
         if (!track_ || i < 0 || i >= track_->frames) { l = r = 0.0f; return; }
+        if (stemsOn_ && track_->stemsReady) {
+            float a = 0, b = 0;
+            for (int s = 0; s < Track::kStems; ++s) {
+                a += float(track_->stem[s][0][i]) * stemGain_[s];
+                b += float(track_->stem[s][1][i]) * stemGain_[s];
+            }
+            l = a;
+            r = b;
+            return;
+        }
         l = track_->left[i];
         r = track_->right[i];
     }
@@ -139,6 +174,8 @@ public:
 private:
     const Track *track_ = nullptr;
     LoopRegion loop_;
+    bool stemsOn_ = false;
+    float stemGain_[Track::kStems] = {1.0f / 32768, 1.0f / 32768, 1.0f / 32768, 1.0f / 32768};
 };
 
 }  // namespace hdj

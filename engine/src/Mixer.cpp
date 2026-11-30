@@ -70,6 +70,7 @@ void ChannelStrip::prepare(double sampleRate) {
     eq_.prepare(sampleRate);
     filter_.prepare(sampleRate);
     echo_.prepare(sampleRate);
+    fx_.prepare(sampleRate);
     setFader(faderPos_);
     setTrim(trimDb_);
     gain_.snap(gain_.target());
@@ -112,6 +113,7 @@ void ChannelStrip::processPostFader(float *l, float *r, int n, float xfGain) {
         l[i] *= g;
         r[i] *= g;
     }
+    fx_.process(l, r, n);    // beat FX unit (post-fader: tails continue after the fader closes)
     echo_.process(l, r, n);  // post-fader: the tail rings on after the fader/crossfader closes
 }
 

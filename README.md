@@ -4,7 +4,7 @@ Professional DJ mixing software with a real-time C++ audio engine — two indepe
 with real time-stretching (tempo without pitch) and pitch-shifting (key without tempo), a
 central mixer, and (from Phase 5) an AI Smart Transition engine that drives the same mixer.
 
-**Current status: Phase 6 complete** — architecture, audio engine, two fully working decks,
+**Current status: Phase 7 complete** — architecture, audio engine, two fully working decks,
 full DJ mixer with headphone cue and an automation scheduler, professional UI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
 design, pipeline, engine choice, roadmap and risks, [docs/TESTING.md](docs/TESTING.md) for
 the acceptance-test status and [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for what is not
@@ -37,6 +37,12 @@ there yet.
 * **Track analysis**: key detection (Camelot, with tuning), energy level 1–10, and song structure
   (intro, verse, chorus, breakdown, build-up, drop, outro) drawn as a coloured strip on the
   waveforms, with the current section on each deck.
+* **Effects** (bottom tab FX & STEMS): per-deck beat-synced FX unit — Echo, Reverb, Delay,
+  Flanger, Phaser, Beat Repeat, Roll, Noise, Filter, Distortion, Transient shaper — with ON,
+  WET, PARAM and BEATS; echo/delay/reverb tails ring on after OFF.
+* **Stems**: SEPARATE STEMS sends the track to the local Demucs service; then VOCALS / DRUMS /
+  BASS / OTHER pads mute (click) or solo (shift-click) each stem live. With stems on both decks
+  the AI blends swap the vocals on a downbeat so two vocals never overlap.
 * **AI Smart DJ** (top bar: MANUAL / AI SMART DJ, bottom tab): analysis of the current and
   next track, BPM / key compatibility, recommended transition with confidence, structure-aware 10 styles
   (Smooth Blend, Classic DJ Mix, Beat Sync Mix, Bass Swap, Filter Sweep, Echo Out, Build Up &
@@ -66,6 +72,19 @@ http(s) — AudioWorklets do not run from `file://`). `npm run preview` serves t
 The compiled engine (`app/public/engine/hdj-engine.wasm`) is committed, so a C++
 toolchain is only needed when you change the engine.
 
+## Stem separation service (optional)
+
+Requires Python 3.10+ (CPU is fine; a CUDA GPU is much faster):
+
+```bash
+python -m venv stems/.venv
+stems/.venv/bin/pip install -r stems/requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+stems/.venv/bin/python stems/server.py        # http://127.0.0.1:8765 (URL configurable in Settings)
+```
+
+On Windows use `stems\.venv\Scripts\python`. The first separation downloads the Demucs model
+(~80 MB). Test: `stems/.venv/bin/python stems/test_separation.py`.
+
 ## Building the engine
 
 ```bash
@@ -84,7 +103,7 @@ automatically by `dev`/`build`) to regenerate the TypeScript protocol.
 ## Tests
 
 ```bash
-./engine/build/hdj_tests engine/build/test-output   # 159 measured checks on rendered audio
+./engine/build/hdj_tests engine/build/test-output   # 184 measured checks on rendered audio
 cd app && npm test                                  # WASM, analysis (BPM/key/structure) and smart-transition tests
 cd app && npm run build && npm run e2e              # real browser end-to-end
 ```
@@ -105,6 +124,7 @@ app/                    React + TypeScript application (Vite)
   src/audio/            decoding (incl. AIFF) and tag reading
   src/ui/, src/state/   interface
   tests/                WASM integration tests, browser e2e
+stems/                  stem separation service (Python, Demucs) + separation test
 scripts/                WASM build, toolchain fetch, protocol generator
 docs/                   architecture, testing, limitations
 ```

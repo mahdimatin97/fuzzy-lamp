@@ -45,6 +45,12 @@ void hdj_events_cancel(void *engine);
 // Preview clip storage: returns planar float storage [L x frames][R x frames] to fill.
 float *hdj_preview_alloc(void *engine, int frames);
 
+// Stems for the track loaded on a deck: allocate, fill the int16 planar buffers (16-bit PCM),
+// then send DeckCommand StemsAttached. Stem order: vocals, drums, bass, other.
+int hdj_deck_stems_alloc(void *engine, int deck);
+int16_t *hdj_deck_stem_channel(void *engine, int deck, int stem, int channel);
+double hdj_deck_frames(void *engine, int deck);
+
 // Generic scratch allocation for hosts (e.g. passing arrays).
 void *hdj_alloc(int bytes);
 void hdj_free(void *p);

@@ -6,7 +6,7 @@
 // drift from the C++ side. Format: X(Name, id) followed by an optional /* args */ comment.
 #pragma once
 
-#define HDJ_PROTOCOL_VERSION 5
+#define HDJ_PROTOCOL_VERSION 6
 
 // hdj_deck_command(engine, deck, cmd, a, b, c)
 #define HDJ_DECK_COMMANDS(X)                                                  \
@@ -38,7 +38,10 @@
     X(SetQuantize, 26)  /* a = 0/1 */                                         \
     X(SetSync, 27)      /* a = 0/1: follow the other deck's tempo and phase */ \
     X(LoopBeats, 28)    /* a = beats (1/32 .. 64), auto loop from this beat */ \
-    X(BeatJump, 29)     /* a = beats (+/-), keeps the phase */
+    X(BeatJump, 29)     /* a = beats (+/-), keeps the phase */              \
+    X(SetStemsEnabled, 30) /* a = 0/1: play from separated stems */           \
+    X(SetStemGain, 31)  /* a = stem (0 vocals, 1 drums, 2 bass, 3 other), b = gain 0..1 */ \
+    X(StemsAttached, 32) /* stems of the loaded track were uploaded */
 
 // hdj_mixer_command(engine, cmd, channel, value)
 // Continuous parameters (marked [auto]) can also be automated with hdj_automation_add using
@@ -64,7 +67,12 @@
     X(EchoFeedback, 18) /* [auto] channel, 0..0.95 */                         \
     X(EchoBeats, 19)    /* [auto] channel, delay in beats (e.g. 0.75) */       \
     X(PreviewStop, 20)  /* stop the preview clip */                           \
-    X(PreviewPlay, 21)  /* value 0 = headphones, 1 = master: play the preview clip from 0 */
+    X(PreviewPlay, 21)  /* value 0 = headphones, 1 = master: play the preview clip from 0 */ \
+    X(FxType, 22)       /* channel, 0 echo 1 reverb 2 delay 3 flanger 4 phaser 5 beat repeat 6 roll 7 noise 8 filter 9 distortion 10 transient */ \
+    X(FxOn, 23)         /* channel, 0/1 */                                    \
+    X(FxWet, 24)        /* [auto] channel, 0..1 */                            \
+    X(FxParam, 25)      /* [auto] channel, 0..1 */                            \
+    X(FxBeats, 26)      /* channel, beats (1/32 .. 32) */
 
 // hdj_deck_query(engine, deck, what, index)
 #define HDJ_DECK_QUERIES(X)                                                   \
@@ -92,7 +100,10 @@
     X(Synced, 22)                                                             \
     X(Beats, 23)        /* beats since the first downbeat at the heard position */ \
     X(SyncLeader, 24)   /* 1 if another deck follows this one */              \
-    X(PhaseError, 25)   /* synced follower phase error in beats */
+    X(PhaseError, 25)   /* synced follower phase error in beats */          \
+    X(StemsReady, 26)                                                         \
+    X(StemsEnabled, 27)                                                       \
+    X(StemGain, 28)     /* index = stem */
 
 // hdj_mixer_query(engine, what, channel)
 #define HDJ_MIXER_QUERIES(X)                                                  \
@@ -126,7 +137,12 @@
     X(PreviewPlaying, 28)                                                     \
     X(PreviewPosition, 29) /* seconds */                                      \
     X(PreviewLength, 30)   /* seconds */                                      \
-    X(EventsPending, 31)   /* scheduled deck events not yet executed */
+    X(EventsPending, 31)   /* scheduled deck events not yet executed */      \
+    X(FxType, 32)                                                             \
+    X(FxOn, 33)                                                               \
+    X(FxWet, 34)                                                              \
+    X(FxParam, 35)                                                            \
+    X(FxBeats, 36)
 
 namespace hdj::protocol {
 #define HDJ_ENUM_ENTRY(name, id) name = id,

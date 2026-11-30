@@ -1,14 +1,23 @@
-# Technical limitations (current: Phase 6)
+# Technical limitations (current: Phase 7)
 
 Honest list of what the software does **not** do yet, or does with known constraints.
 
 ## Not implemented yet (by phase)
 
-* **Phase 7** — effects and stem separation.
 * **Phase 8** — persistent library, playlists, history. The track tray holds the files
   imported in the current session only.
 
 ## Known constraints
+
+* **Stem separation is offline preparation**, not real time: it needs the local Python service
+  (`python stems/server.py`, PyTorch + Demucs, ~80 MB model downloaded on first use) and takes
+  about 1.2× the track length on a 4-core CPU (much faster with a CUDA GPU). The deck keeps
+  playing the original mix meanwhile; results are cached per track. Separation quality is
+  Demucs' (excellent on drums/bass, very good on vocals; some bleed in "other").
+* **Stem memory**: 4 stereo 16-bit stems add ~92 MB per 10 minutes at 48 kHz per deck.
+* **Effects**: one effect per channel at a time (not chains); switching type while ON fades the
+  old effect out (its tail is dropped); FX parameters are automatable (WET, PARAM) but the AI
+  transitions only use the echo, filter and EQ so far.
 
 * **Smart transitions assume a steady outgoing deck**: the start point is computed from the
   current position and tempo. Moving the outgoing tempo, looping or jumping after a

@@ -4,9 +4,15 @@ Three layers, all runnable headless (no sound card needed):
 
 | Layer | Command | What it proves |
 |---|---|---|
-| Native engine acceptance tests (159 checks) | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
+| Native engine acceptance tests (184 checks) | `cmake -S engine -B engine/build && cmake --build engine/build && ./engine/build/hdj_tests engine/build/test-output` | Renders real audio through `hdj::Engine` and **measures** it (Goertzel frequency analysis, click detectors, position tracking). Writes WAVs you can listen to into `engine/build/test-output/`. |
 | WASM + analysis tests | `cd app && npm test` | The exact `hdj-engine.wasm` shipped to the browser, driven through the same `WasmEngine`/`TrackUpload` code as the AudioWorklet, in 128-frame quanta. |
 | Browser end-to-end | `cd app && npm run build && npm run e2e` | Real Chromium + AudioWorklet: power on, import files through the UI, load decks, press PLAY/CUE/hot cue/loop/CUT buttons, move faders; asserts on live engine telemetry; saves screenshots to `app/tests/e2e/out/`. Needs Playwright (`npm i -D playwright` if not installed globally). |
+
+Stem separation (real Demucs): `stems/.venv/bin/python stems/test_separation.py` separates a
+synthetic mix of known sources; drums and bass stems must correlate > 0.6 with their source and
+the stems must sum back to the mix (> 15 dB SNR). Measured: drums 0.99, bass 1.00, other 0.75,
+sum 30 dB SNR, 20 s of audio in 24 s on 4 CPU cores. The browser e2e starts the service when
+`stems/.venv` exists and separates a deck from the UI.
 
 Offline mixing of your own files: `./engine/build/hdj_render A.wav B.wav mix.wav --b-start 10
 --xfade-start 12 --xfade-len 8 --tempo-b 1.03 --key-b -1` (inputs must share a sample rate).
@@ -65,3 +71,10 @@ boundary on the exact bar; song: intro/verse/chorus/verse/chorus/outro), energy 
 ≤ 3, loud ≥ 7), planner phrase matching (incoming drop lands exactly at the end of the
 transition; Build Up & Drop enters on the drop; outro start and echo cut on the outro
 downbeat), energy-aware recommendations, keys compared with key shift applied.
+
+Phase 7 checks: echo/delay repeat ½ beat after the source; reverb tail and trails after OFF;
+flanger/phaser notch sweeps (> 6 dB swing); roll/beat repeat loop the captured slice with an
+exact period (correlation > 0.98), beat repeat decays, release is click-free; noise on a
+silent deck; FX low-pass > 20 dB cut; distortion harmonics; transient shaper soft/punch;
+stems: vocal mute, acapella, click-free mix→stems switch; planner vocal swap on the middle
+downbeat; browser: reverb/roll through the UI, real separation, stem mute and solo.
