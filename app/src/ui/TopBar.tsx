@@ -5,7 +5,7 @@ import { Knob } from './controls.tsx';
 import { Meter } from './Meter.tsx';
 import { smart, smartActions } from '../ai/smartDj.ts';
 import { RecordButton } from './Recorder.tsx';
-import { installApp, pwa } from '../pwa.ts';
+import { browserKind, installApp, pwa } from '../pwa.ts';
 
 export function TopBar() {
   const status = useStore(engine.store, (s) => s.status);
@@ -20,7 +20,7 @@ export function TopBar() {
   const master = useStore(ui, (s) => s.master);
   const masterDb = master <= 0.001 ? '-∞' : (40 * Math.log10(master / 0.8)).toFixed(1);
   const latencyMs = (baseLatency + outputLatency) * 1000;
-  const canInstall = useStore(pwa, (s) => s.canInstall);
+  const installed = useStore(pwa, (s) => s.installed);
 
   return (
     <header className="topbar">
@@ -84,11 +84,12 @@ export function TopBar() {
         <i />
         {status === 'running' ? 'AUDIO OK' : status.toUpperCase()}
       </div>
-      {canInstall && (
+      {!installed && (
         <button type="button" className="btn-install" onClick={() => void installApp()} title="Install HYBRID DJ PRO as a desktop app (works offline)">
           INSTALL APP
         </button>
       )}
+      <InstallHelp />
       <button type="button" className="btn-icon" onClick={() => ui.set((s) => ({ settingsOpen: !s.settingsOpen }))} aria-label="Settings and diagnostics" title="Settings & diagnostics">
         ⚙
       </button>
@@ -120,6 +121,42 @@ function ModeSwitch() {
     <div className="mode-switch" role="radiogroup" aria-label="Operating mode">
       <button type="button" role="radio" aria-checked={mode === 'manual'} className={mode === 'manual' ? 'is-on' : ''} onClick={() => smartActions.setMode('manual')}>MANUAL</button>
       <button type="button" role="radio" aria-checked={mode === 'ai'} className={`ai ${mode === 'ai' ? 'is-on' : ''}`} onClick={() => smartActions.setMode('ai')}>AI SMART DJ</button>
+    </div>
+  );
+}
+
+/** Shown when the browser has no install prompt to offer: how to install from its own menu. */
+function InstallHelp() {
+  const open = useStore(pwa, (s) => s.helpOpen);
+  if (!open) return null;
+  const b = browserKind();
+  const steps: Record<typeof b, string[]> = {
+    chrome: ['Click the install icon at the right end of the address bar (a monitor with an arrow), or', 'menu ⋮ → Cast, save and share → Install page as app… (older Chrome: ⋮ → Install HYBRID DJ PRO…).'],
+    edge: ['Click the "App available" icon in the address bar, or', 'menu … → Apps → Install this site as an app.'],
+    firefox: ['Firefox for desktop cannot install web apps.', 'Open this address in Chrome or Edge and install it from there.'],
+    safari: ['Safari (macOS Sonoma or later): File → Add to Dock…'],
+    other: ['Use your browser menu: "Install app" / "Add to desktop", or open this page in Chrome or Edge.'],
+  };
+  const isDev = import.meta.env.DEV;
+  return (
+    <div className="power rec-dialog" role="dialog" aria-label="Install the app">
+      <div className="power-card">
+        <h2>Install HYBRID DJ PRO</h2>
+        <ol className="install-steps">
+          {steps[b].map((s) => <li key={s}>{s}</li>)}
+        </ol>
+        <p className="muted">
+          If the browser shows <b>Open in app</b> instead, it is already installed. If you dismissed the install offer before, the browser hides it for a while — use the menu entry above.
+        </p>
+        {isDev && (
+          <p className="muted">
+            You are running the development server (npm run dev): it installs, but works offline only from the production build — run <code>npm run build</code> then <code>npm run preview</code> and open http://localhost:4173.
+          </p>
+        )}
+        <div className="rec-actions">
+          <button type="button" className="sd-btn sd-switch" onClick={() => pwa.set({ helpOpen: false })}>OK</button>
+        </div>
+      </div>
     </div>
   );
 }
