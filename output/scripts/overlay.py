@@ -106,8 +106,6 @@ def build(E):
         for i, (a, b, _w) in enumerate(wo):
             end = wo[i + 1][0] if i + 1 < len(wo) else min(b + 0.25, next_start)
             events.append((a, end, texts, i, hi, cs))
-    hook_spk, hook_words = E.HOOK_CHUNK
-    add_chunk(hook_spk, hook_words, lambda x: x, E.STARTS[1])
     convs = [E.src2out(ws[0][0]) for _, ws in E.CHUNKS] + [1e9]
     for k, (spk, ws) in enumerate(E.CHUNKS):
         add_chunk(spk, ws, E.src2out, convs[k + 1])
