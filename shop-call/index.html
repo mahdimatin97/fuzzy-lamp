@@ -12,10 +12,18 @@
 body{margin:0;min-height:100dvh;display:flex;flex-direction:column;gap:14px;padding:max(20px,env(safe-area-inset-top)) 18px max(20px,env(safe-area-inset-bottom));background:#f4f1ea;color:#1d2a26;font:18px/1.7 system-ui,Tahoma,sans-serif;max-width:520px;margin:auto}
 button{font:inherit;border:0;border-radius:18px;cursor:pointer;touch-action:manipulation}
 button:active{transform:scale(.98)}
+[hidden]{display:none!important}
+#talk{padding:26px 12px;font-size:26px;font-weight:800;background:#1f4e79;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#talk.rec{background:#b3321f}
+.up #talk{flex:1;min-height:220px;font-size:36px}
+#listen{padding:16px;font-size:20px;font-weight:700;background:#f2c14e;color:#1d2a26}
+#replies{display:grid;gap:10px}
+#replies button{padding:16px;font-size:20px;font-weight:700;background:#0f6b52;color:#fff}
+#share{padding:10px 16px;background:#0f6b52;color:#fff}
 button:disabled{opacity:.55}
 #come{flex:1;min-height:240px;font-size:44px;font-weight:800;background:#0f6b52;color:#fff}
 #urgent{padding:18px;font-size:22px;font-weight:700;background:#b3321f;color:#fff}
-#status{min-height:92px;padding:14px;border-radius:18px;background:#fff;text-align:center;font-size:22px;font-weight:700;display:grid;place-items:center}
+#status{min-height:92px;padding:14px;border-radius:18px;background:#fff;text-align:center;font-size:22px;font-weight:700;display:grid;place-items:center;overflow-wrap:anywhere}
 #status.ok{background:#cdebdc}#status.bad{background:#f8d5cd}
 form{display:flex;gap:10px}
 input{flex:1;min-width:0;font:inherit;padding:14px 16px;border:2px solid #0f6b52;border-radius:18px;background:#fff;color:inherit}
@@ -27,8 +35,11 @@ code{display:block;direction:ltr;text-align:center;user-select:all;-webkit-user-
 </head>
 <body>
 <div id="status" role="status" aria-live="polite">آماده</div>
+<button id="listen">🔊 روشن کردن پخش خودکار صدا</button>
+<div id="replies" hidden></div>
 <button id="come">بیا پایین</button>
 <button id="urgent">فوری بیا پایین</button>
+<button id="talk">🎙 نگه دار و حرف بزن</button>
 <form id="form">
 <input id="text" maxlength="300" placeholder="پیام خودتان را بنویسید…" aria-label="متن پیام" enterkeyhint="send" autocomplete="off">
 <button id="sendText">بفرست</button>
@@ -40,72 +51,228 @@ code{display:block;direction:ltr;text-align:center;user-select:all;-webkit-user-
 <li>دکمه‌ی + را بزنید و این کد را وارد کنید:<code id="code"></code></li>
 <li>در تنظیمات باتری گوشی، ntfy را «بدون محدودیت» بگذارید.</li>
 <li>صفحه‌ی گوشی بالا را قفل کنید و از اینجا «بیا پایین» را بزنید.</li>
+<li>برای حرف زدن از بالا، این لینک را روی گوشی بالا با کروم باز کنید: <button id="share" type="button">فرستادن لینک گوشی بالا</button></li>
 </ol>
 <p>این کد مثل رمز است؛ هر کس آن را داشته باشد می‌تواند پیام‌ها را ببیند و بفرستد.</p>
 </details>
 <script>
 const SERVER='https://ntfy.sh', $=id=>document.getElementById(id);
 // The code lives in the URL so an iPhone Home Screen icon keeps it.
-let code=location.hash.slice(1);
-if(!/^shop-[a-z0-9]{20,}$/.test(code)){
+// "#code" is the downstairs phone, "#code-up" the upstairs one.
+let [,code,up]=location.hash.match(/^#(shop-[a-z0-9]{20,})(-up)?$/)||[];
+if(!code){
   code=localStorage.getItem('code');
+  up=localStorage.getItem('up');
   if(!code){
     code='shop-'+[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,'0')).join('');
     $('setup').open=true;
   }
-  history.replaceState(null,'','#'+code);
+  history.replaceState(null,'','#'+code+(up?'-up':''));
 }
 localStorage.setItem('code',code);
+localStorage.setItem('up',up?'1':'');
 $('code').textContent=code;
+const pageUrl=location.href.split('#')[0], upUrl=pageUrl+'#'+code+'-up';
+const outTopic=up?code+'-r':code, inTopic=up?code:code+'-r';
+if(up){
+  document.body.classList.add('up');
+  document.title='صدا زدن - طبقه بالا';
+  ['come','urgent','setup'].forEach(id=>$(id).hidden=true);
+}
 
 const REPLIES={ok:'✅ باشه، اومدم',five:'⏳ ۵ دقیقه دیگه',no:'❌ الان نمی‌تونم'};
+const buttons=[$('come'),$('urgent'),$('sendText'),$('talk')];
 let call=null,timer;
 function show(t,c=''){$('status').textContent=t;$('status').className=c}
 
-async function send(urgent,text){
-  const id=Date.now().toString(36), buttons=[$('come'),$('urgent'),$('sendText')];
-  buttons.forEach(b=>b.disabled=true);
-  clearTimeout(timer); call=null; show('در حال فرستادن…');
-  const ctl=new AbortController(), limit=setTimeout(()=>ctl.abort(),10000);
+// ---- sending ----
+async function post(url,body){
+  const ctl=new AbortController(), limit=setTimeout(()=>ctl.abort(),20000);
   try{
-    const r=await fetch(SERVER,{method:'POST',signal:ctl.signal,body:JSON.stringify({
-      topic:code,title:text?'پیام از پایین':urgent?'فوری بیا پایین':'بیا پایین',message:text||'از طبقه پایین صدات می‌زنن',
-      priority:urgent?5:4,tags:[text?'speech_balloon':urgent?'rotating_light':'bell'],
-      actions:Object.entries(REPLIES).map(([k,label])=>({action:'http',label,url:SERVER+'/'+code+'-r',method:'POST',body:id+':'+k,clear:true}))
-    })});
-    if(!r.ok) throw new Error(r.status);
-    call={id,since:Math.floor(Date.now()/1000)-60};
-    if(text)$('text').value='';
-    show('فرستاده شد؛ منتظر جواب…');
-    listen(); poll();
-    timer=setTimeout(()=>{if(call&&call.id===id)show('هنوز جواب نداده؛ دوباره بزنید','bad')},60000);
-  }catch(e){show('فرستاده نشد؛ اینترنت را چک کنید','bad')}
-  finally{clearTimeout(limit);buttons.forEach(b=>b.disabled=false)}
+    const r=await fetch(url,{method:'POST',signal:ctl.signal,body});
+    if(!r.ok)throw Object.assign(new Error('HTTP '+r.status),{status:r.status});
+  }finally{clearTimeout(limit)}
 }
+async function deliver(id,job){
+  buttons.forEach(b=>b.disabled=true);
+  clearTimeout(timer);call=null;show('در حال فرستادن…');
+  // Set before sending: a quick reply can beat the server's response.
+  if(!up)call={id};
+  try{
+    await job();
+    if(up)show('فرستاده شد','ok');
+    else if(call&&!call.answered){
+      show('فرستاده شد؛ منتظر جواب…');
+      timer=setTimeout(()=>{if(call&&call.id===id)show('هنوز جواب نداده؛ دوباره بزنید','bad')},60000);
+    }
+    listen();
+    return true;
+  }catch(e){
+    call=null;
+    show([413,429,507].includes(e.status)?'سرویس فعلاً پیام بیشتری قبول نمی‌کند؛ کمی بعد دوباره بزنید':'فرستاده نشد؛ اینترنت را چک کنید','bad');
+    return false;
+  }finally{buttons.forEach(b=>b.disabled=false)}
+}
+const newId=()=>Date.now().toString(36);
+const actionsFor=id=>Object.entries(REPLIES).map(([k,label])=>({action:'http',label,url:SERVER+'/'+code+'-r',method:'POST',body:id+':'+k,clear:true}));
+function send(urgent,text){
+  const id=newId();
+  const m=up?{topic:outTopic,title:'پیام از بالا',message:text}:{
+    topic:outTopic,title:text?'پیام از پایین':urgent?'فوری بیا پایین':'بیا پایین',message:text||'از طبقه پایین صدات می‌زنن',
+    priority:urgent?5:4,tags:[text?'speech_balloon':urgent?'rotating_light':'bell'],actions:actionsFor(id)};
+  return deliver(id,()=>post(SERVER,JSON.stringify(m)));
+}
+function sendVoice(wav){
+  const id=newId(), q=new URLSearchParams({filename:'voice.wav',title:up?'پیام صوتی از بالا':'پیام صوتی از پایین',message:'🎙 برای شنیدن بزنید',priority:4});
+  if(!up){q.set('click',upUrl);q.set('actions',JSON.stringify(actionsFor(id)))}
+  return deliver(id,()=>post(SERVER+'/'+outTopic+'?'+q,wav));
+}
+
+// ---- receiving ----
+const seenKey='seen-'+inTopic;
+let seen=JSON.parse(localStorage.getItem(seenKey)||'[]');
 function receive(m){
-  if(!call||m.event!=='message')return;
-  const [id,k]=String(m.message).split(':');
-  if(id!==call.id||!Object.hasOwn(REPLIES,k))return;
-  clearTimeout(timer);show(REPLIES[k],k==='no'?'bad':'ok');
+  if(m.event!=='message'||seen.includes(m.id))return;
+  seen=[...seen,m.id].slice(-100);
+  localStorage.setItem(seenKey,JSON.stringify(seen));
+  const text=String(m.message||''), [id,k]=text.split(':');
+  if(!up&&/^[a-z0-9]+$/.test(id)&&Object.hasOwn(REPLIES,k)){
+    if(!call||id!==call.id)return;
+    call.answered=true;clearTimeout(timer);show(REPLIES[k],k==='no'?'bad':'ok');
+    return;
+  }
+  if(call){call.answered=true;clearTimeout(timer)}
+  if(up)offerReplies(m);
+  const url=m.attachment&&m.attachment.url;
+  if(url&&url.startsWith(SERVER+'/file/')){
+    show(up?'🎙 پیام صوتی از پایین':'🎙 پیام صوتی از بالا','ok');
+    queue.push(url);playNext();
+  }else show(up&&m.title!=='پیام از پایین'?m.title||text:text,'ok');
+}
+function offerReplies(m){
+  const id=String(((m.actions||[])[0]||{}).body||'').split(':')[0];
+  $('replies').replaceChildren(...(id?Object.entries(REPLIES):[]).map(([k,label])=>{
+    const b=document.createElement('button');b.textContent=label;
+    b.onclick=async()=>{b.disabled=true;
+      try{await post(SERVER+'/'+code+'-r',id+':'+k);$('replies').hidden=true;show('جواب فرستاده شد: '+label,'ok')}
+      catch(e){b.disabled=false;show('جواب فرستاده نشد؛ دوباره بزنید','bad')}};
+    return b;
+  }));
+  $('replies').hidden=!id;
 }
 let es;
 function listen(){
   if(es&&es.readyState!==2)return;
-  es=new EventSource(SERVER+'/'+code+'-r/sse');
+  es=new EventSource(SERVER+'/'+inTopic+'/sse');
+  es.onopen=poll; // catch up on whatever arrived while disconnected
   es.onmessage=e=>receive(JSON.parse(e.data));
 }
-// Safari drops the stream in the background, so catch up on return.
 async function poll(){
-  if(!call)return;
   try{
-    const r=await fetch(`${SERVER}/${code}-r/json?poll=1&since=${call.since}`);
+    const r=await fetch(`${SERVER}/${inTopic}/json?poll=1&since=10m`);
     if(r.ok)(await r.text()).trim().split('\n').filter(Boolean).forEach(l=>receive(JSON.parse(l)));
   }catch(e){}
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){listen();poll()}});
+
+// ---- playing: one <audio>, unlocked by a tap, then allowed to play by itself ----
+const player=new Audio(), queue=[];
+let unlocked=false,playing=false,recording=false;
+async function playNext(){
+  if(playing||recording||!queue.length)return;
+  if(!unlocked){$('listen').textContent='▶️ پیام صوتی داری؛ بزن تا پخش شود';$('listen').hidden=false;return}
+  playing=true;
+  let src;
+  try{
+    const r=await fetch(queue[0]);
+    if(!r.ok)throw Object.assign(new Error('HTTP '+r.status),{gone:r.status===404});
+    src=URL.createObjectURL(new Blob([await r.arrayBuffer()],{type:'audio/wav'}));
+    if(recording)return;
+    player.src=src;
+    const done=new Promise(ok=>{player.onended=player.onerror=player.onpause=ok});
+    await player.play();
+    queue.shift();
+    await done;
+  }catch(e){
+    if(e.gone){queue.shift();show('پیام صوتی منقضی شده','bad')}
+    else if(!recording){unlocked=false;$('listen').textContent='▶️ پخش نشد؛ برای شنیدن بزن';$('listen').hidden=false}
+  }finally{
+    if(src)URL.revokeObjectURL(src);
+    playing=false;
+    if(unlocked)playNext();
+  }
+}
+async function keepAwake(){
+  try{if(unlocked&&!document.hidden&&navigator.wakeLock)await navigator.wakeLock.request('screen')}catch(e){}
+}
+$('listen').onclick=async()=>{
+  player.src=URL.createObjectURL(toWav(new Float32Array(1200)));
+  try{await player.play();unlocked=true;$('listen').hidden=true;keepAwake();playNext()}
+  catch(e){show('اجازه‌ی پخش صدا داده نشد؛ دوباره بزنید','bad')}
+};
+
+// ---- recording: hold to talk. WAV, because it plays on both iPhone and Android ----
+const RATE=12000, MAX_SECONDS=30;
+function toWav(f){
+  const v=new DataView(new ArrayBuffer(44+f.length*2)), str=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+  str(0,'RIFF');v.setUint32(4,36+f.length*2,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,RATE,true);v.setUint32(28,RATE*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,f.length*2,true);
+  f.forEach((x,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*32767,true));
+  return new Blob([v]); // no type: keeps the upload a simple cross-origin request
+}
+async function compress(blob){
+  const C=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  const a=await new C(1,1,44100).decodeAudioData(await blob.arrayBuffer());
+  const o=new C(1,Math.max(1,Math.ceil(a.duration*RATE)),RATE), n=o.createBufferSource();
+  n.buffer=a;n.connect(o.destination);n.start();
+  return toWav((await o.startRendering()).getChannelData(0));
+}
+let held=false,rec=null;
+function idle(){recording=false;$('talk').classList.remove('rec');$('talk').textContent='🎙 نگه دار و حرف بزن'}
+async function startTalk(e){
+  if(recording||$('talk').disabled||(e.button||0)!==0)return;
+  e.preventDefault();
+  try{$('talk').setPointerCapture(e.pointerId)}catch(_){}
+  held=recording=true;
+  if(playing)player.pause();
+  let stream;
+  try{
+    if(!navigator.mediaDevices||!window.MediaRecorder)throw new Error('unsupported');
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    // The first press opens the permission question, so the finger is already up.
+    if(!held){stream.getTracks().forEach(t=>t.stop());idle();show('میکروفن آماده است؛ دکمه را نگه دارید و حرف بزنید');playNext();return}
+    const chunks=[], r=rec=new MediaRecorder(stream), began=Date.now();
+    r.ondataavailable=ev=>chunks.push(ev.data);
+    const stop=setTimeout(endTalk,MAX_SECONDS*1000);
+    r.onstop=async()=>{
+      clearTimeout(stop);stream.getTracks().forEach(t=>t.stop());rec=null;
+      const long=Date.now()-began>=500;idle();
+      if(!long)show('دکمه را نگه دارید و حرف بزنید');
+      else try{$('talk').disabled=true;await sendVoice(await compress(new Blob(chunks,{type:r.mimeType})))}
+        catch(err){show('صدا ضبط نشد؛ دوباره امتحان کنید','bad')}
+        finally{$('talk').disabled=false}
+      playNext();
+    };
+    r.start();
+    $('talk').classList.add('rec');$('talk').textContent='🔴 حرف بزن، بعد ول کن';
+  }catch(err){
+    if(stream)stream.getTracks().forEach(t=>t.stop());
+    rec=null;idle();
+    show(err.name==='NotAllowedError'?'اجازه‌ی میکروفن داده نشده؛ در تنظیمات مرورگر روشنش کنید':'میکروفن در دسترس نیست','bad');
+    playNext();
+  }
+}
+function endTalk(){held=false;if(rec&&rec.state==='recording')rec.stop()}
+$('talk').onpointerdown=startTalk;
+$('talk').onpointerup=$('talk').onpointercancel=$('talk').onlostpointercapture=endTalk;
+$('talk').oncontextmenu=e=>e.preventDefault();
+
 $('come').onclick=()=>send(false);
 $('urgent').onclick=()=>send(true);
-$('form').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(t)send(false,t)};
+$('form').onsubmit=async e=>{e.preventDefault();const t=$('text').value.trim();if(t&&!$('sendText').disabled&&await send(false,t))$('text').value=''};
+$('share').onclick=async()=>{
+  try{if(navigator.share)await navigator.share({url:upUrl});else{await navigator.clipboard.writeText(upUrl);$('share').textContent='لینک کپی شد'}}catch(e){}
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)endTalk();else{listen();poll();keepAwake()}});
 listen();
 </script>
 </body>
