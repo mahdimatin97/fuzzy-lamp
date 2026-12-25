@@ -106,7 +106,11 @@ func run(quiet bool, ip, data string) error {
 	if err := startNtfy(data, ip, fail); err != nil {
 		return err
 	}
-	h := handler(ip, code, ca)
+	store, err := openStore(data)
+	if err != nil {
+		return err
+	}
+	h := handler(&API{store: store, code: code, ip: ip}, ca)
 	errLog := stdlog.New(logFile, "", stdlog.LstdFlags)
 	go func() {
 		fail <- (&http.Server{Handler: h, ErrorLog: errLog, ReadHeaderTimeout: 10 * time.Second}).Serve(plain)
@@ -129,11 +133,6 @@ func startNtfy(data, ip string, fail chan error) error {
 	c.BaseURL = "http://" + ip + ":" + httpPort
 	c.ListenHTTP = []string{ntfyAddr}
 	c.CacheFile = filepath.Join(data, "messages.db")
-	c.AttachmentCacheDir = filepath.Join(data, "voice")
-	c.AttachmentFileSizeLimit = 5 << 20
-	c.AttachmentTotalSizeLimit = 1 << 30
-	c.VisitorAttachmentTotalSizeLimit = 500 << 20
-	c.VisitorAttachmentDailyBandwidthLimit = 20 << 30
 	c.VisitorMessageDailyLimit = 0
 	c.BehindProxy = true // so that every phone counts as its own visitor
 	for _, p := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"} {
@@ -158,7 +157,8 @@ func startNtfy(data, ip string, fail chan error) error {
 	return errors.New("the message server did not start")
 }
 
-func handler(ip, code string, ca []byte) http.Handler {
+func handler(api *API, ca []byte) http.Handler {
+	ip, code := api.ip, api.code
 	proxy := &httputil.ReverseProxy{
 		FlushInterval: -1,
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -168,6 +168,7 @@ func handler(ip, code string, ca []byte) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", proxy)
+	api.register(mux)
 	mux.Handle("GET /{$}", http.RedirectHandler("/app/", http.StatusFound))
 	mux.HandleFunc("GET /app/{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -180,28 +181,33 @@ func handler(ip, code string, ca []byte) http.Handler {
 		w.Write(ca)
 	})
 	mux.HandleFunc("GET /setup", localOnly(func(w http.ResponseWriter, r *http.Request) {
-		plain, secure := "http://"+ip+":"+httpPort, "https://"+ip+":"+httpsPort
+		plain := api.plainURL()
+		api.store.mu.Lock()
+		people := api.store.publicPeople()
+		api.store.mu.Unlock()
 		on, can := autostart()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		setupTemplate.Execute(w, map[string]any{
-			"IP": ip, "Code": code, "Autostart": on, "CanAutostart": can,
-			"DownHTTP": qr(plain + "/app/#" + code), "UpHTTP": qr(plain + "/app/#" + code + "-up"),
-			"DownHTTPS": qr(secure + "/app/#" + code), "UpHTTPS": qr(secure + "/app/#" + code + "-up"),
-			"CA": qr(plain + "/shop-call.crt"),
+			"IP": ip, "Autostart": on, "CanAutostart": can,
+			"Down": qr(plain + "/app/#" + code), "Up": qr(plain + "/app/#" + code + "-up"), "People": people,
 		})
 	}))
-	mux.HandleFunc("POST /setup/autostart", localOnly(func(w http.ResponseWriter, r *http.Request) {
-		if o := r.Header.Get("Origin"); o != "http://"+r.Host {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		if err := setAutostart(r.FormValue("on") == "1"); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		http.Redirect(w, r, "/setup", http.StatusSeeOther)
-	}))
+	change := func(do func(*http.Request) error) http.HandlerFunc {
+		return localOnly(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Origin") != "http://"+r.Host {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			if err := do(r); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		})
+	}
+	mux.HandleFunc("POST /setup/autostart", change(func(r *http.Request) error { return setAutostart(r.FormValue("on") == "1") }))
+	mux.HandleFunc("POST /setup/remove", change(func(r *http.Request) error { return api.remove(r.FormValue("id")) }))
 	return mux
 }
 

@@ -6,210 +6,348 @@
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="صدا زدن">
-<title>صدا زدن طبقه بالا</title>
+<title>صدا زدن</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100dvh;display:flex;flex-direction:column;gap:14px;padding:max(20px,env(safe-area-inset-top)) 18px max(20px,env(safe-area-inset-bottom));background:#f4f1ea;color:#1d2a26;font:18px/1.7 system-ui,Tahoma,sans-serif;max-width:520px;margin:auto}
-button{font:inherit;border:0;border-radius:18px;cursor:pointer;touch-action:manipulation}
-button:active{transform:scale(.98)}
 [hidden]{display:none!important}
-#talk{padding:26px 12px;font-size:26px;font-weight:800;background:#1f4e79;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-#talk.rec{background:#b3321f}
-.up #talk{flex:1;min-height:220px;font-size:36px}
-#listen{padding:16px;font-size:20px;font-weight:700;background:#f2c14e;color:#1d2a26}
-#replies{display:grid;gap:10px}
-#replies button{padding:16px;font-size:20px;font-weight:700;background:#0f6b52;color:#fff}
-#ntfy{display:block;padding:14px;text-align:center;border-radius:18px;background:#fff;color:#0f6b52;font-weight:700}
+body{margin:0 auto;min-height:100dvh;max-width:520px;padding:max(12px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom));background:#f4f1ea;color:#1d2a26;font:18px/1.7 system-ui,Tahoma,sans-serif}
+button,input,.link{font:inherit;border-radius:16px}
+button,.link{border:0;cursor:pointer;touch-action:manipulation;background:#0f6b52;color:#fff;font-weight:700;padding:12px 16px}
+.link{display:block;text-align:center;text-decoration:none}
+button:active{transform:scale(.98)}
 button:disabled{opacity:.55}
-#come{flex:1;min-height:170px;font-size:44px;font-weight:800;background:#0f6b52;color:#fff}
-#urgent{padding:18px;font-size:22px;font-weight:700;background:#b3321f;color:#fff}
-#status{position:sticky;top:max(8px,env(safe-area-inset-top));z-index:1;box-shadow:0 2px 10px #0002;min-height:92px;padding:14px;border-radius:18px;background:#fff;text-align:center;font-size:22px;font-weight:700;display:grid;place-items:center;overflow-wrap:anywhere}
+input{width:100%;min-width:0;padding:12px 14px;border:2px solid #0f6b52;background:#fff;color:inherit}
+#app,#join{display:flex;flex-direction:column;gap:12px}
+#top{position:sticky;top:max(6px,env(safe-area-inset-top));z-index:2;border-radius:18px;background:#fff;box-shadow:0 2px 10px #0002;overflow:hidden}
+#line{display:flex;align-items:center;gap:8px;padding:6px 14px;font-size:15px}
+#line i{width:12px;height:12px;border-radius:50%;background:#1f9d63}
+#line.off{background:#b3321f;color:#fff}#line.off i{background:#fff}
+#who{margin-inline-start:auto}
+#status{white-space:pre-line;min-height:62px;padding:10px 14px;text-align:center;font-size:20px;font-weight:700;display:grid;place-items:center;overflow-wrap:anywhere}
 #status.ok{background:#cdebdc}#status.bad{background:#f8d5cd}
-form{display:flex;gap:10px}
-input{flex:1;min-width:0;font:inherit;padding:14px 16px;border:2px solid #0f6b52;border-radius:18px;background:#fff;color:inherit}
-#sendText{padding:14px 20px;font-weight:700;background:#0f6b52;color:#fff}
+#stop{width:100%;border-radius:0;background:#b3321f}
+#listen{background:#f2c14e;color:#1d2a26;padding:14px}
+.incoming{background:#fff;border:3px solid #f2c14e;border-radius:18px;padding:12px 14px}
+.incoming.urgent{border-color:#b3321f}
+.incoming p{margin:0 0 8px;font-size:21px;font-weight:700;overflow-wrap:anywhere}
+.incoming .replies{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+img.photo{display:block;max-width:100%;max-height:320px;margin:6px auto;border-radius:12px}
+#people{display:flex;flex-wrap:wrap;gap:8px}
+#people button{background:#fff;color:#1d2a26;padding:8px 16px;border:2px solid #d8d2c4}
+#people button[aria-pressed=true]{background:#1d2a26;color:#fff;border-color:#1d2a26}
+#people .open::after{content:'●';color:#1f9d63;font-size:12px;margin-inline-start:6px}
+.hint{margin:-6px 4px 0;font-size:14px;color:#5b6661}
+#calls{display:grid;gap:10px}
+#calls button{padding:18px;font-size:24px}
+#calls button:first-child{padding:38px 12px;font-size:36px;font-weight:800}
+#calls .urgent{background:#b3321f}
+#talk{padding:24px 12px;font-size:26px;font-weight:800;background:#1f4e79;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#talk.rec{background:#b3321f}
+form.row{display:flex;gap:8px}
+#photo{background:#e4ece8;font-size:22px;padding:8px 14px}
+details{background:#fff;border-radius:18px;padding:12px 16px}
+summary{cursor:pointer;font-size:20px;font-weight:700}
 .item{display:flex;align-items:center;gap:12px;padding:6px 0;font-size:20px}
 .item span{flex:1}
 .item output{min-width:36px;text-align:center;font-size:24px;font-weight:800}
-.item button{width:52px;height:52px;font-size:28px;line-height:1;font-weight:700;background:#e4ece8;color:#0f6b52}
-#serve summary{font-size:22px;font-weight:700}
-#serve input{width:100%;margin:8px 0 10px}
-#sendServe{width:100%;padding:16px;font-size:20px;font-weight:700;background:#8a4b14;color:#fff}
-details{background:#fff;border-radius:18px;padding:12px 16px}
-summary{cursor:pointer}
-code{display:block;direction:ltr;text-align:center;user-select:all;-webkit-user-select:all;font-size:18px;background:#f4f1ea;padding:10px;border-radius:10px;overflow-wrap:anywhere}
+.item button{width:52px;height:52px;padding:0;font-size:28px;line-height:1;background:#e4ece8;color:#0f6b52}
+#guest{margin:8px 0 10px}
+#sendServe{width:100%;background:#8a4b14}
+#log h3{margin:14px 0 4px;font-size:16px;color:#5b6661}
+.msg{border-top:1px solid #e6e1d6;padding:8px 0;overflow-wrap:anywhere}
+.msg small{display:block;color:#5b6661}
+.msg button{padding:6px 14px;background:#1f4e79}
+.link.light{background:#fff;color:#0f6b52}
+#voiceSetup .link{margin:8px 0}
 </style>
 </head>
 <body>
+<form id="join" hidden>
+<h1>ثبت این گوشی</h1>
+<input id="name" maxlength="30" placeholder="اسم شما" aria-label="اسم شما" autocomplete="off" required>
+<label><input type="radio" name="floor" value="down" style="width:auto"> طبقه پایین هستم</label>
+<label><input type="radio" name="floor" value="up" style="width:auto"> طبقه بالا هستم</label>
+<button>ثبت</button>
+<p id="joinError" role="alert"></p>
+</form>
+<div id="app" hidden>
+<div id="top">
+<div id="line" class="off"><i></i><span id="lineText">در حال وصل شدن…</span><span id="who"></span></div>
 <div id="status" role="status" aria-live="polite">آماده</div>
-<button id="listen">🔊 روشن کردن پخش خودکار صدا</button>
-<div id="replies" hidden></div>
-<button id="come">بیا پایین</button>
-<button id="urgent">فوری بیا پایین</button>
+<button id="stop" hidden>قطع زنگ</button>
+</div>
+<button id="listen">🔊 روشن کردن صدای برنامه</button>
+<div id="inbox"></div>
+<div id="people" role="group" aria-label="برای کی"></div>
+<p class="hint">نقطه‌ی سبز یعنی برنامه روی گوشی او باز است.</p>
+<div id="calls"></div>
+<button id="talk">🎙 نگه دار و حرف بزن</button>
+<form id="form" class="row">
+<button id="photo" type="button" aria-label="فرستادن عکس">📷</button>
+<input id="text" maxlength="500" placeholder="پیام یا توضیح عکس…" aria-label="متن پیام" enterkeyhint="send" autocomplete="off">
+<button id="sendText">بفرست</button>
+</form>
+<input id="file" type="file" accept="image/*" hidden>
 <details id="serve">
 <summary>☕ پذیرایی</summary>
 <div id="items"></div>
 <input id="guest" maxlength="100" placeholder="برای کی؟ (اختیاری)" aria-label="برای کی" autocomplete="off">
 <button id="sendServe" type="button">تعداد را انتخاب کنید</button>
 </details>
-<button id="talk">🎙 نگه دار و حرف بزن</button>
-<form id="form">
-<input id="text" maxlength="300" placeholder="پیام خودتان را بنویسید…" aria-label="متن پیام" enterkeyhint="send" autocomplete="off">
-<button id="sendText">بفرست</button>
-</form>
-<a id="ntfy" hidden>🔔 فعال کردن اعلان روی این گوشی</a>
+<details id="history">
+<summary>🕘 تاریخچه (۷ روز آخر)</summary>
+<div id="log"></div>
+</details>
+<a id="ntfy" class="link light" hidden>🔔 فعال کردن اعلان روی این گوشی</a>
+<details id="voiceSetup" hidden>
+<summary>🎙 راه‌اندازی صدا</summary>
+<a class="link light" href="/shop-call.crt">۱. دانلود گواهی</a>
+<p>گواهی را نصب کنید (مراحلش روی صفحه‌ی کامپیوتر هست)، بعد:</p>
+<a id="secure" class="link">۲. باز کردن نسخه‌ی صدادار</a>
+</details>
+</div>
 <script>
-// This page is served by the shop computer (server/main.go), which also carries the messages.
-const SERVER=location.origin, $=id=>document.getElementById(id);
-// The code lives in the URL so an iPhone Home Screen icon keeps it.
-// "#code" is the downstairs phone, "#code-up" the upstairs one.
-let [,code,up]=location.hash.match(/^#(shop-[a-z0-9]{20,})(-up)?$/)||[];
-if(!code){
-  code=localStorage.getItem('code');
-  up=localStorage.getItem('up');
-  if(code)history.replaceState(null,'','#'+code+(up?'-up':''));
-}
-if(code){localStorage.setItem('code',code);localStorage.setItem('up',up?'1':'')}
-const upUrl=location.href.split('#')[0]+'#'+code+'-up';
-// The ntfy app does not trust the shop's own certificate, so its buttons use plain HTTP.
-const APP_SERVER=location.protocol==='https:'?'http://'+location.hostname+':8080':SERVER;
-const outTopic=up?code+'-r':code, inTopic=up?code:code+'-r';
-if(up){
-  document.body.classList.add('up');
-  document.title='صدا زدن - طبقه بالا';
-  ['come','urgent','serve'].forEach(id=>$(id).hidden=true);
-  $('ntfy').hidden=false;
-  $('ntfy').href='ntfy://'+APP_SERVER.slice(7)+'/'+code+'?secure=false&display='+encodeURIComponent('مغازه');
-}
-
-const REPLIES={ok:'✅ باشه، اومدم',five:'⏳ ۵ دقیقه دیگه',no:'❌ الان نمی‌تونم'};
-const buttons=[$('come'),$('urgent'),$('sendText'),$('talk'),$('sendServe')];
-let call=null,timer;
+// Served by the shop computer (main.go), which also carries the messages (api.go).
+const $=id=>document.getElementById(id), el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e};
+const fa=n=>n.toLocaleString('fa-IR');
+// "#t=..." signs this phone in. It stays in the URL so an iPhone Home Screen icon keeps it.
+let token=(location.hash.match(/^#t=([0-9a-f]{32})$/)||[])[1];
+const invite=location.hash.match(/^#(shop-[a-z0-9]{20,})(-up)?$/);
+const api=(path,q={})=>'/api/'+path+'?'+new URLSearchParams({t:token,...q});
+if(!token)token=localStorage.getItem('token');
 function show(t,c=''){$('status').textContent=t;$('status').className=c}
 
+// ---- joining ----
+function askToJoin(error=''){
+  $('app').hidden=true;$('join').hidden=false;$('joinError').textContent=error;
+  if(!invite){$('joinError').textContent=error||'QR طبقه‌ی خودتان را از صفحه‌ی کامپیوتر مغازه اسکن کنید';[...$('join').elements].forEach(e=>e.disabled=true)}
+  else document.querySelector(`[name=floor][value=${invite[2]?'up':'down'}]`).checked=true;
+}
+$('join').onsubmit=async e=>{
+  e.preventDefault();
+  try{
+    const r=await fetch('/api/join',{method:'POST',body:JSON.stringify({code:invite[1],name:$('name').value,floor:document.querySelector('[name=floor]:checked').value})});
+    const d=await r.json();
+    if(!r.ok){$('joinError').textContent=d.error;return}
+    token=d.token;start();
+  }catch(_){$('joinError').textContent='وصل نشد؛ وای‌فای و کامپیوتر را چک کنید'}
+};
+// main.go serves plain HTTP on 8080 and HTTPS on 8443.
+function start(){
+  localStorage.setItem('token',token);
+  history.replaceState(null,'','#t='+token);
+  $('join').hidden=true;$('app').hidden=false;
+  $('voiceSetup').hidden=isSecureContext;
+  $('secure').href='https://'+location.hostname+':8443/app/#t='+token;
+  connect();
+}
+
+// ---- live connection ----
+let es, lastBeat=0, me=null, people=[], messages=[], choices={};
+function line(on){$('line').className=on?'':'off';$('lineText').textContent=on?'وصل':'قطع؛ وای‌فای و کامپیوتر را چک کنید'}
+function connect(){
+  if(es)es.close();
+  lastBeat=Date.now();
+  es=new EventSource(api('events'));
+  es.onmessage=e=>{
+    lastBeat=Date.now();line(true);
+    const {type,data}=JSON.parse(e.data);
+    if(type==='state'){
+      ({me,people,messages,choices}=data);
+      $('who').textContent=me.name+' · '+(me.floor==='up'?'بالا':'پایین');
+      if(/Android/i.test(navigator.userAgent)){$('ntfy').hidden=false;$('ntfy').href='ntfy://'+location.hostname+':8080/'+me.topic+'?secure=false&display='+encodeURIComponent('مغازه')}
+      $('serve').hidden=me.floor==='up';
+      // The computer's clock decides what is still fresh, not the phone's.
+      messages.filter(m=>data.now-m.time<600000).forEach(arrive);
+      drawAll();
+    }else if(type==='people'){people=data;drawPeople()}
+    else if(type==='message'){
+      const i=messages.findIndex(m=>m.id===data.id);
+      if(i<0){messages.push(data);arrive(data)}else messages[i]=data;
+      follow();drawInbox();drawLog();
+    }else if(type==='ring'){const m=messages.find(m=>m.id===data);if(m&&!m.replies[me.id])chime(true)}
+  };
+  es.onerror=async()=>{
+    line(false);
+    if(es.readyState!==2)return;
+    // The browser gave up: either this phone was removed, or the computer is off.
+    try{if((await fetch(api('file/none'))).status===401){es.close();lastBeat=Infinity;localStorage.removeItem('token');askToJoin('این گوشی حذف شده؛ QR را دوباره اسکن کنید')}}catch(_){}
+  };
+}
+setInterval(()=>{if(me&&Date.now()-lastBeat>20000){line(false);connect()}},4000);
+
+// ---- choosing who gets it ----
+let target=null;
+const person=id=>people.find(p=>p.id===id);
+const targetFloor=()=>target==='up'||target==='down'?target:(person(target)||{}).floor;
+function drawPeople(){
+  if(!me)return;
+  const other=me.floor==='up'?'down':'up';
+  if(!target||(!['up','down','all'].includes(target)&&!person(target)))target=other;
+  const list=[[other,other==='up'?'طبقه بالا':'همه‌ی پایین'],...people.filter(p=>p.id!==me.id).map(p=>[p.id,p.name,p.open]),['all','همه']];
+  $('people').replaceChildren(...list.map(([id,name,open])=>{
+    const b=el('button',name,open?'open':'');b.setAttribute('aria-pressed',id===target);
+    b.onclick=()=>{target=id;drawPeople()};return b;
+  }));
+  const f=targetFloor(), come=f===me.floor||!f?'بیا پیشم':me.floor==='up'?'بیا بالا':'بیا پایین';
+  const calls=[['call',come],['urgent','فوری '+come]];
+  if(me.floor==='up')calls.push(['call','آماده‌ست، بیا ببر']);
+  $('calls').replaceChildren(...calls.map(([kind,text])=>{
+    const b=el('button',text,kind);b.disabled=busy;b.onclick=()=>send({kind,text});return b;
+  }));
+}
+
 // ---- sending ----
+let busy=false, mine=null, timer;
+function setBusy(on){busy=on;[$('sendText'),$('photo'),$('talk'),$('sendServe'),...$('calls').children].forEach(b=>b.disabled=on)}
 async function post(url,body){
   const ctl=new AbortController(), limit=setTimeout(()=>ctl.abort(),20000);
   try{
     const r=await fetch(url,{method:'POST',signal:ctl.signal,body});
-    if(!r.ok)throw Object.assign(new Error('HTTP '+r.status),{status:r.status});
+    if(!r.ok)throw Object.assign(new Error('HTTP '+r.status),{text:(await r.json().catch(()=>({}))).error});
+    return r;
   }finally{clearTimeout(limit)}
 }
-async function deliver(id,job){
-  buttons.forEach(b=>b.disabled=true);
-  clearTimeout(timer);call=null;show('در حال فرستادن…');
-  // Set before sending: a quick reply can beat the server's response.
-  if(!up)call={id};
+async function send(q,body){
+  if(busy)return false;
+  setBusy(true);clearTimeout(timer);mine=null;rang=false;$('stop').hidden=true;show('در حال فرستادن…');
   try{
-    await job();
-    if(up)show('فرستاده شد','ok');
-    else if(call&&!call.answered){
-      show('فرستاده شد؛ منتظر جواب…');
-      timer=setTimeout(()=>{if(call&&call.id===id)show('هنوز جواب نداده؛ دوباره بزنید','bad')},60000);
-    }
-    listen();
+    const m=await(await post(api('send',{to:target,...q}),body)).json();
+    mine=m.id;
+    if(!messages.some(x=>x.id===m.id))messages.push(m);
+    follow();drawLog();
+    timer=setTimeout(()=>{const x=messages.find(x=>x.id===m.id);if(mine===m.id&&!Object.keys(x.replies).length&&!x.ringing)show('هنوز جواب نداده','bad')},60000);
     return true;
-  }catch(e){
-    call=null;
-    show([413,429,507].includes(e.status)?'سرویس فعلاً پیام بیشتری قبول نمی‌کند؛ کمی بعد دوباره بزنید':'فرستاده نشد؛ وای‌فای و روشن بودن کامپیوتر را چک کنید','bad');
-    return false;
-  }finally{buttons.forEach(b=>b.disabled=false)}
+  }catch(e){show(e.text||'فرستاده نشد؛ وای‌فای و روشن بودن کامپیوتر را چک کنید','bad');return false}
+  finally{setBusy(false)}
 }
-const newId=()=>Date.now().toString(36);
-const actionsFor=id=>Object.entries(REPLIES).map(([k,label])=>({action:'http',label,url:APP_SERVER+'/'+code+'-r',method:'POST',body:id+':'+k,clear:true}));
-function send(urgent,text,title='پیام از پایین',tag='speech_balloon'){
-  const id=newId();
-  const m=up?{topic:outTopic,title:'پیام از بالا',message:text}:{
-    topic:outTopic,title:text?title:urgent?'فوری بیا پایین':'بیا پایین',message:text||'از طبقه پایین صدات می‌زنن',
-    priority:urgent?5:4,tags:[text?tag:urgent?'rotating_light':'bell'],actions:actionsFor(id)};
-  return deliver(id,()=>post(SERVER,JSON.stringify(m)));
+const label=(m,k)=>((choices[m.kind]||[]).find(c=>c.key===k)||{}).label||'';
+const nameOf=(m,id)=>(person(id)||{}).name||'؟';
+const answers=m=>Object.entries(m.replies).map(([id,k])=>nameOf(m,id)+': '+label(m,k));
+let rang=false;
+function follow(){
+  const m=messages.find(m=>m.id===mine);if(!m)return;
+  const a=answers(m);
+  $('stop').hidden=!m.ringing;
+  if(a.length){show(a.join('\n'),Object.values(m.replies).some(k=>k!=='no'&&k!=='nope')?'ok':'bad')}
+  else if(m.ringing)show('زنگ تکرار می‌شود تا جواب بدهد…');
+  else if(rang)show(m.kind==='urgent'?'زنگ قطع شد؛ جوابی نیامد':'فرستاده شد','bad');
+  else show('فرستاده شد به '+m.toName+'؛ منتظر جواب…');
+  rang=m.ringing;
 }
-function sendVoice(wav){
-  const id=newId(), q=new URLSearchParams({filename:'voice.wav',title:up?'پیام صوتی از بالا':'پیام صوتی از پایین',message:'🎙 برای شنیدن بزنید',priority:4});
-  if(!up){q.set('click',upUrl);q.set('actions',JSON.stringify(actionsFor(id)))}
-  return deliver(id,()=>post(SERVER+'/'+outTopic+'?'+q,wav));
-}
+$('stop').onclick=()=>post(api('stop',{id:mine})).catch(()=>show('قطع نشد؛ دوباره بزنید','bad'));
 
 // ---- hospitality order: edit ITEMS to change the menu ----
-const SERVE='پذیرایی', ITEMS=['چای','قهوه','آب','شیرینی'], counts=ITEMS.map(()=>0), fa=n=>n.toLocaleString('fa-IR');
+const ITEMS=['چای','قهوه','آب','شیرینی'], counts=ITEMS.map(()=>0);
 const order=()=>ITEMS.map((name,i)=>counts[i]?fa(counts[i])+' '+name:'').filter(Boolean).join('، ');
 const outputs=ITEMS.map((name,i)=>{
-  const row=document.createElement('div'),label=document.createElement('span'),out=document.createElement('output');
-  row.className='item';label.textContent=name;
-  const step=(sign,d,verb)=>{const b=document.createElement('button');b.type='button';b.textContent=sign;b.setAttribute('aria-label',verb+' '+name);
+  const row=el('div','','item'),out=el('output');
+  const step=(sign,d,verb)=>{const b=el('button',sign);b.type='button';b.setAttribute('aria-label',verb+' '+name);
     b.onclick=()=>{counts[i]=Math.max(0,Math.min(50,counts[i]+d));drawOrder()};return b};
-  row.append(label,step('−',-1,'کم کردن'),out,step('+',1,'زیاد کردن'));$('items').append(row);
+  row.append(el('span',name),step('−',-1,'کم کردن'),out,step('+',1,'زیاد کردن'));$('items').append(row);
   return out;
 });
 function drawOrder(){
   outputs.forEach((o,i)=>o.textContent=fa(counts[i]));
-  $('sendServe').textContent=order()?'بفرست: '+order():'تعداد را انتخاب کنید';
+  $('sendServe').textContent=order()?'بفرست بالا: '+order():'تعداد را انتخاب کنید';
 }
 drawOrder();
 $('sendServe').onclick=async()=>{
   const what=order(), who=$('guest').value.trim();
   if(!what){show('اول تعداد را انتخاب کنید','bad');return}
-  if(await send(false,what+(who?' - برای '+who:''),SERVE,'coffee')){counts.fill(0);$('guest').value='';drawOrder();$('serve').open=false}
+  if(await send({kind:'serve',to:'up',text:what+(who?' - برای '+who:'')})){counts.fill(0);$('guest').value='';drawOrder();$('serve').open=false}
 };
 
-// ---- receiving ----
-const seenKey='seen-'+inTopic;
-let seen=JSON.parse(localStorage.getItem(seenKey)||'[]');
-function receive(m){
-  if(m.event!=='message'||seen.includes(m.id))return;
-  seen=[...seen,m.id].slice(-100);
-  localStorage.setItem(seenKey,JSON.stringify(seen));
-  const text=String(m.message||''), [id,k]=text.split(':');
-  if(!up&&/^[a-z0-9]+$/.test(id)&&Object.hasOwn(REPLIES,k)){
-    if(!call||id!==call.id)return;
-    call.answered=true;clearTimeout(timer);show(REPLIES[k],k==='no'?'bad':'ok');
-    return;
-  }
-  if(call){call.answered=true;clearTimeout(timer)}
-  if(up)offerReplies(m);
-  const file=m.attachment&&String(m.attachment.url).match(/\/file\/[\w.-]+$/);
-  if(file){
-    show(up?'🎙 پیام صوتی از پایین':'🎙 پیام صوتی از بالا','ok');
-    queue.push(SERVER+file[0]);playNext();
-  }else show(!up||m.title==='پیام از پایین'?text:m.title===SERVE?'☕ '+SERVE+': '+text:m.title||text,'ok');
-}
-function offerReplies(m){
-  const id=String(((m.actions||[])[0]||{}).body||'').split(':')[0];
-  $('replies').replaceChildren(...(id?Object.entries(REPLIES):[]).map(([k,label])=>{
-    const b=document.createElement('button');b.textContent=label;
-    b.onclick=async()=>{b.disabled=true;
-      try{await post(SERVER+'/'+code+'-r',id+':'+k);$('replies').hidden=true;show('جواب فرستاده شد: '+label,'ok')}
-      catch(e){b.disabled=false;show('جواب فرستاده نشد؛ دوباره بزنید','bad')}};
-    return b;
-  }));
-  $('replies').hidden=!id;
-}
-let es;
-function listen(){
-  if(es&&es.readyState!==2)return;
-  es=new EventSource(SERVER+'/'+inTopic+'/sse');
-  es.onopen=poll; // catch up on whatever arrived while disconnected
-  es.onmessage=e=>receive(JSON.parse(e.data));
-}
-async function poll(){
+// ---- photos: shrunk on the phone, which also turns iPhone HEIC into JPEG ----
+$('photo').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  const f=$('file').files[0];$('file').value='';if(!f)return;
+  const url=URL.createObjectURL(f);
   try{
-    const r=await fetch(`${SERVER}/${inTopic}/json?poll=1&since=10m`);
-    if(r.ok)(await r.text()).trim().split('\n').filter(Boolean).forEach(l=>receive(JSON.parse(l)));
-  }catch(e){}
+    const img=new Image();img.src=url;await img.decode();
+    const k=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight)), c=el('canvas');
+    c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    const blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.82));
+    if(!blob)throw new Error('encode');
+    if(await send({kind:'photo',text:$('text').value.trim()},blob))$('text').value='';
+  }catch(_){show('این عکس باز نشد؛ عکس دیگری انتخاب کنید','bad')}
+  finally{URL.revokeObjectURL(url)}
+};
+$('form').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim();if(text&&await send({kind:'text',text}))$('text').value=''};
+
+// ---- receiving ----
+const ICON={call:'🔔',urgent:'🚨',serve:'☕ پذیرایی:',voice:'🎙 پیام صوتی',photo:'📷',text:'💬'};
+let seen=JSON.parse(localStorage.getItem('seen')||'[]');
+const closed=new Set(); // cards dismissed on this phone
+function arrive(m){
+  if(m.from===me.id)return;
+  fresh.add(m.id);
+  if(seen.includes(m.id))return;
+  seen=[...seen,m.id].slice(-300);localStorage.setItem('seen',JSON.stringify(seen));
+  chime(m.kind==='urgent');
+  if(m.kind==='voice'){queue.push(fileURL(m));playNext()}
 }
+const fresh=new Set(), fileURL=m=>api('file/'+m.id);
+function photo(m){const a=el('a'),i=el('img','','photo');i.src=a.href=fileURL(m);a.target='_blank';i.alt='عکس از '+m.fromName;a.append(i);return a}
+function replay(m){const b=el('button','▶️ پخش');b.type='button';b.onclick=()=>{unlock();queue.push(fileURL(m));playNext()};return b}
+function drawInbox(){
+  const open=messages.filter(m=>m.from!==me.id&&fresh.has(m.id)&&!closed.has(m.id)&&!m.replies[me.id]).slice(-4).reverse();
+  $('inbox').replaceChildren(...open.map(m=>{
+    const card=el('div','','incoming '+m.kind), box=el('div','','replies');
+    card.append(el('p',m.fromName+' '+ICON[m.kind]+' '+m.text));
+    if(m.kind==='photo')card.append(photo(m));
+    if(m.kind==='voice')box.append(replay(m));
+    (choices[m.kind]||[]).forEach(c=>{
+      const b=el('button',c.label);
+      b.onclick=async()=>{b.disabled=true;try{await post(api('reply',{id:m.id,key:c.key}))}catch(e){b.disabled=false;show('جواب فرستاده نشد؛ دوباره بزنید','bad')}};
+      box.append(b);
+    });
+    const x=el('button','بستن');x.style.background='#8b938f';x.onclick=()=>{closed.add(m.id);drawInbox()};box.append(x);
+    card.append(box);return card;
+  }));
+}
+function drawLog(){
+  if(!$('history').open)return;
+  const rows=[];let day='';
+  [...messages].reverse().slice(0,200).forEach(m=>{
+    const t=new Date(m.time), d=t.toLocaleDateString('fa-IR',{weekday:'long',day:'numeric',month:'long'});
+    if(d!==day)rows.push(el('h3',day=d));
+    const row=el('div','','msg');
+    row.append(el('small',t.toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit'})+' · '+(m.from===me.id?'من':m.fromName)+' به '+m.toName),el('div',ICON[m.kind]+' '+m.text));
+    if(m.kind==='photo')row.append(photo(m));
+    if(m.kind==='voice')row.append(replay(m));
+    answers(m).forEach(a=>row.append(el('small',a)));
+    rows.push(row);
+  });
+  $('log').replaceChildren(...(rows.length?rows:[el('p','هنوز پیامی نیست')]));
+}
+$('history').ontoggle=drawLog;
+function drawAll(){drawPeople();drawInbox();drawLog();follow()}
 
 // ---- playing: one <audio>, unlocked by a tap, then allowed to play by itself ----
 const player=new Audio(), queue=[];
 let unlocked=false,playing=false,recording=false;
+function chime(urgent){
+  if(!unlocked)return; // an old chime is no use later
+  const n=urgent?3:1, f=new Float32Array(RATE*(.45*n+.05));
+  for(let k=0;k<n;k++)for(let i=0;i<RATE*.4;i++)f[Math.floor(k*RATE*.45)+i]=.6*Math.sin(2*Math.PI*(i<RATE*.2?880:1175)*i/RATE)*Math.min(1,i/60,(RATE*.4-i)/600);
+  if(navigator.vibrate)navigator.vibrate(urgent?[400,150,400,150,400]:300);
+  queue.push(toWav(f));playNext();
+}
 async function playNext(){
   if(playing||recording||!queue.length)return;
   if(!unlocked){$('listen').textContent='▶️ پیام صوتی داری؛ بزن تا پخش شود';$('listen').hidden=false;return}
   playing=true;
   let src;
   try{
-    const r=await fetch(queue[0]);
-    if(!r.ok)throw Object.assign(new Error('HTTP '+r.status),{gone:r.status===404});
-    src=URL.createObjectURL(new Blob([await r.arrayBuffer()],{type:'audio/wav'}));
+    let data=queue[0];
+    if(typeof data==='string'){
+      const r=await fetch(data);
+      if(!r.ok)throw Object.assign(new Error('HTTP '+r.status),{gone:r.status===404});
+      data=await r.blob();
+    }
+    src=URL.createObjectURL(new Blob([data],{type:'audio/wav'}));
     if(recording)return;
     player.src=src;
     const done=new Promise(ok=>{player.onended=player.onerror=player.onpause=ok});
@@ -217,7 +355,7 @@ async function playNext(){
     queue.shift();
     await done;
   }catch(e){
-    if(e.gone){queue.shift();show('پیام صوتی منقضی شده','bad')}
+    if(e.gone){queue.shift();show('پیام صوتی دیگر موجود نیست','bad')}
     else if(!recording){unlocked=false;$('listen').textContent='▶️ پخش نشد؛ برای شنیدن بزن';$('listen').hidden=false}
   }finally{
     if(src)URL.revokeObjectURL(src);
@@ -228,11 +366,13 @@ async function playNext(){
 async function keepAwake(){
   try{if(unlocked&&!document.hidden&&navigator.wakeLock)await navigator.wakeLock.request('screen')}catch(e){}
 }
-$('listen').onclick=async()=>{
+async function unlock(){
+  if(unlocked)return;
   player.src=URL.createObjectURL(toWav(new Float32Array(1200)));
   try{await player.play();unlocked=true;$('listen').hidden=true;keepAwake();playNext()}
   catch(e){show('اجازه‌ی پخش صدا داده نشد؛ دوباره بزنید','bad')}
-};
+}
+$('listen').onclick=unlock;
 
 // ---- recording: hold to talk. WAV, because it plays on both iPhone and Android ----
 const RATE=12000, MAX_SECONDS=30;
@@ -241,7 +381,7 @@ function toWav(f){
   str(0,'RIFF');v.setUint32(4,36+f.length*2,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
   v.setUint32(24,RATE,true);v.setUint32(28,RATE*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,f.length*2,true);
   f.forEach((x,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*32767,true));
-  return new Blob([v]); // no type: keeps the upload a simple cross-origin request
+  return new Blob([v]);
 }
 async function compress(blob){
   const C=window.OfflineAudioContext||window.webkitOfflineAudioContext;
@@ -255,7 +395,7 @@ function idle(){recording=false;$('talk').classList.remove('rec');$('talk').text
 async function startTalk(e){
   if(recording||$('talk').disabled||(e.button||0)!==0)return;
   e.preventDefault();
-  if(!isSecureContext){show('برای حرف زدن، مرحله‌ی «صدا» را از صفحه‌ی کامپیوتر انجام دهید','bad');return}
+  if(!isSecureContext){show('برای حرف زدن، اول «راه‌اندازی صدا» پایین صفحه را انجام دهید','bad');$('voiceSetup').open=true;$('voiceSetup').scrollIntoView({block:'center'});return}
   try{$('talk').setPointerCapture(e.pointerId)}catch(_){}
   held=recording=true;
   if(playing)player.pause();
@@ -272,9 +412,8 @@ async function startTalk(e){
       clearTimeout(stop);stream.getTracks().forEach(t=>t.stop());rec=null;
       const long=Date.now()-began>=500;idle();
       if(!long)show('دکمه را نگه دارید و حرف بزنید');
-      else try{$('talk').disabled=true;await sendVoice(await compress(new Blob(chunks,{type:r.mimeType})))}
+      else try{await send({kind:'voice'},await compress(new Blob(chunks,{type:r.mimeType})))}
         catch(err){show('صدا ضبط نشد؛ دوباره امتحان کنید','bad')}
-        finally{$('talk').disabled=false}
       playNext();
     };
     r.start();
@@ -291,14 +430,8 @@ $('talk').onpointerdown=startTalk;
 $('talk').onpointerup=$('talk').onpointercancel=$('talk').onlostpointercapture=endTalk;
 $('talk').oncontextmenu=e=>e.preventDefault();
 
-$('come').onclick=()=>send(false);
-$('urgent').onclick=()=>send(true);
-$('form').onsubmit=async e=>{e.preventDefault();const t=$('text').value.trim();if(t&&!$('sendText').disabled&&await send(false,t))$('text').value=''};
-document.addEventListener('visibilitychange',()=>{if(document.hidden)endTalk();else{listen();poll();keepAwake()}});
-if(!code){
-  buttons.forEach(b=>b.disabled=true);
-  show('QR این گوشی را از صفحه‌ی کامپیوتر مغازه اسکن کنید','bad');
-}else listen();
+document.addEventListener('visibilitychange',()=>{if(document.hidden)endTalk();else if(me){if(Date.now()-lastBeat>10000)connect();keepAwake()}});
+if(token)start();else askToJoin();
 </script>
 </body>
 </html>

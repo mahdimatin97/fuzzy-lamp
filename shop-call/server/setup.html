@@ -4,22 +4,25 @@
 body{font:18px/1.9 system-ui,Tahoma,sans-serif;max-width:980px;margin:auto;padding:24px;background:#f4f1ea;color:#1d2a26}
 h1{margin:0}h2{margin:36px 0 8px}.row{display:flex;gap:20px;flex-wrap:wrap}.card{flex:1;min-width:380px;background:#fff;border-radius:18px;padding:18px 24px}
 img{display:block;width:220px;height:220px;margin:8px auto}code{direction:ltr;unicode-bidi:isolate;background:#f4f1ea;padding:2px 8px;border-radius:6px;user-select:all;overflow-wrap:anywhere}
-bdi{display:inline-block;font-weight:600}button{font:inherit;padding:10px 20px;border:0;border-radius:14px;background:#0f6b52;color:#fff;cursor:pointer}.ok{color:#0f6b52;font-weight:700}ol{padding-inline-start:24px}
+bdi{display:inline-block;font-weight:600}button{font:inherit;padding:10px 20px;border:0;border-radius:14px;background:#0f6b52;color:#fff;cursor:pointer}.person{display:flex;gap:14px;align-items:center;padding:6px 0}.person>span{flex:1}.remove{background:#b3321f}.ok{color:#0f6b52;font-weight:700}ol{padding-inline-start:24px}
 </style></head><body>
-<h1>صدا زدن طبقه بالا</h1>
-<p><span class="ok">● برنامه روشن است.</span> پنجره‌ی سیاه برنامه را نبندید؛ کوچکش کنید. هر دو گوشی باید به همین وای‌فای وصل باشند. نشانی این کامپیوتر: <code>{{.IP}}</code></p>
+<h1>صدا زدن</h1>
+<p><span class="ok">● برنامه روشن است.</span> پنجره‌ی سیاه برنامه را نبندید؛ کوچکش کنید. همه‌ی گوشی‌ها باید به همین وای‌فای وصل باشند. نشانی این کامپیوتر: <code>{{.IP}}</code></p>
 {{if .CanAutostart}}<form method="post" action="/setup/autostart"><button name="on" value="{{if .Autostart}}0{{else}}1{{end}}">{{if .Autostart}}خاموش کردن اجرای خودکار{{else}}با روشن شدن ویندوز خودش اجرا شود{{end}}</button> {{if .Autostart}}<span class="ok">اجرای خودکار روشن است</span>{{end}}</form>{{end}}
-<h2>مرحله ۱: دکمه‌ها، متن و پذیرایی</h2>
+<h2>مرحله ۱: وصل کردن گوشی‌ها</h2>
 <div class="row">
-<div class="card"><h3>آیفون پایین</h3><p>با دوربین اسکن کنید تا در Safari باز شود.</p><img src="{{.DownHTTP}}" alt="QR آیفون پایین"></div>
-<div class="card"><h3>اندروید بالا</h3><ol><li>برنامه‌ی <b>ntfy</b> را از گوگل‌پلی نصب و یک بار باز کنید و اجازه‌ی اعلان بدهید.</li><li>این را اسکن کنید و با کروم باز کنید:<img src="{{.UpHTTP}}" alt="QR اندروید بالا"></li><li>در همان صفحه «فعال کردن اعلان روی این گوشی» را بزنید.</li><li>باتری ntfy را در تنظیمات گوشی «بدون محدودیت» بگذارید.</li></ol>
-<p>اگر دکمه‌ی اعلان کار نکرد: در ntfy دکمه‌ی + را بزنید، نام <code>{{.Code}}</code> و در «سرور دیگر» <code>http://{{.IP}}:8080</code> را وارد کنید.</p></div>
+<div class="card"><h3>گوشی‌های طبقه پایین</h3><img src="{{.Down}}" alt="QR طبقه پایین"></div>
+<div class="card"><h3>گوشی‌های طبقه بالا</h3><img src="{{.Up}}" alt="QR طبقه بالا"></div>
 </div>
+<ol><li>هر نفر QR طبقه‌ی خودش را اسکن کند (آیفون با Safari، اندروید با کروم) و اسمش را بنویسد.</li>
+<li><b>فقط اندروید:</b> برنامه‌ی <b>ntfy</b> را از گوگل‌پلی نصب کنید، اجازه‌ی اعلان بدهید و در صفحه‌ی برنامه «فعال کردن اعلان روی این گوشی» را بزنید. باتری ntfy را هم در تنظیمات گوشی «بدون محدودیت» بگذارید.</li></ol>
 <h2>مرحله ۲: صدا (واکی‌تاکی)</h2>
-<p>گوشی فقط روی اتصال امن اجازه‌ی میکروفن می‌دهد؛ برای همین گواهی همین کامپیوتر را یک بار روی هر گوشی نصب کنید. گواهی فقط برای نشانی‌های شبکه‌ی داخلی معتبر است.</p>
+<p>گوشی فقط روی اتصال امن اجازه‌ی میکروفن می‌دهد؛ برای همین گواهی این کامپیوتر را یک بار روی هر گوشی نصب کنید. گواهی فقط برای نشانی‌های شبکه‌ی داخلی معتبر است.</p>
 <div class="row">
-<div class="card"><h3>آیفون پایین</h3><ol><li>گواهی را اسکن و دانلود کنید:<img src="{{.CA}}" alt="QR گواهی"></li><li><bdi>Settings → Profile Downloaded → Install</bdi></li><li><bdi>Settings → General → About → Certificate Trust Settings</bdi> و <bdi>Shop Call</bdi> را روشن کنید.</li><li>حالا این را اسکن کنید و از منوی <bdi>Share</bdi> گزینه‌ی <bdi>Add to Home Screen</bdi> را بزنید:<img src="{{.DownHTTPS}}" alt="QR امن آیفون"></li></ol></div>
-<div class="card"><h3>اندروید بالا</h3><ol><li>گواهی را اسکن و دانلود کنید:<img src="{{.CA}}" alt="QR گواهی"></li><li>در تنظیمات گوشی «CA certificate» را جستجو کنید، Install anyway را بزنید و فایل shop-call.crt را انتخاب کنید.</li><li>حالا این را با کروم باز کنید:<img src="{{.UpHTTPS}}" alt="QR امن اندروید"></li></ol></div>
+<div class="card"><h3>آیفون</h3><ol><li>در برنامه دکمه‌ی «راه‌اندازی صدا» و بعد «دانلود گواهی» را بزنید.</li><li><bdi>Settings → Profile Downloaded → Install</bdi></li><li><bdi>Settings → General → About → Certificate Trust Settings</bdi> و <bdi>Shop Call</bdi> را روشن کنید.</li><li>به برنامه برگردید و «باز کردن نسخه‌ی صدادار» را بزنید.</li><li>در Safari از منوی <bdi>Share</bdi> گزینه‌ی <bdi>Add to Home Screen</bdi> را بزنید.</li></ol></div>
+<div class="card"><h3>اندروید</h3><ol><li>در برنامه «راه‌اندازی صدا» و بعد «دانلود گواهی» را بزنید.</li><li>در تنظیمات گوشی <bdi>CA certificate</bdi> را جستجو کنید، <bdi>Install anyway</bdi> را بزنید و فایل <bdi>shop-call.crt</bdi> را انتخاب کنید.</li><li>به برنامه برگردید و «باز کردن نسخه‌ی صدادار» را بزنید.</li></ol></div>
 </div>
+<h2>گوشی‌های ثبت‌شده</h2>
+<div class="card">{{range .People}}<form method="post" action="/setup/remove" class="person"><b>{{.name}}</b> <span>{{if eq .floor "up"}}بالا{{else}}پایین{{end}}{{if .open}} · <span class="ok">برنامه باز است</span>{{end}}</span> <button name="id" value="{{.id}}" class="remove">حذف</button></form>{{else}}هنوز کسی ثبت نشده. بعد از اسکن، صفحه را تازه کنید.{{end}}</div>
 <p>این صفحه فقط روی همین کامپیوتر باز می‌شود. QRها مثل رمز هستند؛ به مشتری نشان ندهید.</p>
 </body></html>
