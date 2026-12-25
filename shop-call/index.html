@@ -21,13 +21,20 @@ button:active{transform:scale(.98)}
 #replies button{padding:16px;font-size:20px;font-weight:700;background:#0f6b52;color:#fff}
 #share{padding:10px 16px;background:#0f6b52;color:#fff}
 button:disabled{opacity:.55}
-#come{flex:1;min-height:240px;font-size:44px;font-weight:800;background:#0f6b52;color:#fff}
+#come{flex:1;min-height:170px;font-size:44px;font-weight:800;background:#0f6b52;color:#fff}
 #urgent{padding:18px;font-size:22px;font-weight:700;background:#b3321f;color:#fff}
-#status{min-height:92px;padding:14px;border-radius:18px;background:#fff;text-align:center;font-size:22px;font-weight:700;display:grid;place-items:center;overflow-wrap:anywhere}
+#status{position:sticky;top:max(8px,env(safe-area-inset-top));z-index:1;box-shadow:0 2px 10px #0002;min-height:92px;padding:14px;border-radius:18px;background:#fff;text-align:center;font-size:22px;font-weight:700;display:grid;place-items:center;overflow-wrap:anywhere}
 #status.ok{background:#cdebdc}#status.bad{background:#f8d5cd}
 form{display:flex;gap:10px}
 input{flex:1;min-width:0;font:inherit;padding:14px 16px;border:2px solid #0f6b52;border-radius:18px;background:#fff;color:inherit}
 #sendText{padding:14px 20px;font-weight:700;background:#0f6b52;color:#fff}
+.item{display:flex;align-items:center;gap:12px;padding:6px 0;font-size:20px}
+.item span{flex:1}
+.item output{min-width:36px;text-align:center;font-size:24px;font-weight:800}
+.item button{width:52px;height:52px;font-size:28px;line-height:1;font-weight:700;background:#e4ece8;color:#0f6b52}
+#serve summary{font-size:22px;font-weight:700}
+#serve input{width:100%;margin:8px 0 10px}
+#sendServe{width:100%;padding:16px;font-size:20px;font-weight:700;background:#8a4b14;color:#fff}
 details{background:#fff;border-radius:18px;padding:12px 16px}
 summary{cursor:pointer}
 code{display:block;direction:ltr;text-align:center;user-select:all;-webkit-user-select:all;font-size:18px;background:#f4f1ea;padding:10px;border-radius:10px;overflow-wrap:anywhere}
@@ -39,6 +46,12 @@ code{display:block;direction:ltr;text-align:center;user-select:all;-webkit-user-
 <div id="replies" hidden></div>
 <button id="come">بیا پایین</button>
 <button id="urgent">فوری بیا پایین</button>
+<details id="serve">
+<summary>☕ پذیرایی</summary>
+<div id="items"></div>
+<input id="guest" maxlength="100" placeholder="برای کی؟ (اختیاری)" aria-label="برای کی" autocomplete="off">
+<button id="sendServe" type="button">تعداد را انتخاب کنید</button>
+</details>
 <button id="talk">🎙 نگه دار و حرف بزن</button>
 <form id="form">
 <input id="text" maxlength="300" placeholder="پیام خودتان را بنویسید…" aria-label="متن پیام" enterkeyhint="send" autocomplete="off">
@@ -77,11 +90,11 @@ const outTopic=up?code+'-r':code, inTopic=up?code:code+'-r';
 if(up){
   document.body.classList.add('up');
   document.title='صدا زدن - طبقه بالا';
-  ['come','urgent','setup'].forEach(id=>$(id).hidden=true);
+  ['come','urgent','serve','setup'].forEach(id=>$(id).hidden=true);
 }
 
 const REPLIES={ok:'✅ باشه، اومدم',five:'⏳ ۵ دقیقه دیگه',no:'❌ الان نمی‌تونم'};
-const buttons=[$('come'),$('urgent'),$('sendText'),$('talk')];
+const buttons=[$('come'),$('urgent'),$('sendText'),$('talk'),$('sendServe')];
 let call=null,timer;
 function show(t,c=''){$('status').textContent=t;$('status').className=c}
 
@@ -115,11 +128,11 @@ async function deliver(id,job){
 }
 const newId=()=>Date.now().toString(36);
 const actionsFor=id=>Object.entries(REPLIES).map(([k,label])=>({action:'http',label,url:SERVER+'/'+code+'-r',method:'POST',body:id+':'+k,clear:true}));
-function send(urgent,text){
+function send(urgent,text,title='پیام از پایین',tag='speech_balloon'){
   const id=newId();
   const m=up?{topic:outTopic,title:'پیام از بالا',message:text}:{
-    topic:outTopic,title:text?'پیام از پایین':urgent?'فوری بیا پایین':'بیا پایین',message:text||'از طبقه پایین صدات می‌زنن',
-    priority:urgent?5:4,tags:[text?'speech_balloon':urgent?'rotating_light':'bell'],actions:actionsFor(id)};
+    topic:outTopic,title:text?title:urgent?'فوری بیا پایین':'بیا پایین',message:text||'از طبقه پایین صدات می‌زنن',
+    priority:urgent?5:4,tags:[text?tag:urgent?'rotating_light':'bell'],actions:actionsFor(id)};
   return deliver(id,()=>post(SERVER,JSON.stringify(m)));
 }
 function sendVoice(wav){
@@ -127,6 +140,28 @@ function sendVoice(wav){
   if(!up){q.set('click',upUrl);q.set('actions',JSON.stringify(actionsFor(id)))}
   return deliver(id,()=>post(SERVER+'/'+outTopic+'?'+q,wav));
 }
+
+// ---- hospitality order: edit ITEMS to change the menu ----
+const SERVE='پذیرایی', ITEMS=['چای','قهوه','آب','شیرینی'], counts=ITEMS.map(()=>0), fa=n=>n.toLocaleString('fa-IR');
+const order=()=>ITEMS.map((name,i)=>counts[i]?fa(counts[i])+' '+name:'').filter(Boolean).join('، ');
+const outputs=ITEMS.map((name,i)=>{
+  const row=document.createElement('div'),label=document.createElement('span'),out=document.createElement('output');
+  row.className='item';label.textContent=name;
+  const step=(sign,d,verb)=>{const b=document.createElement('button');b.type='button';b.textContent=sign;b.setAttribute('aria-label',verb+' '+name);
+    b.onclick=()=>{counts[i]=Math.max(0,Math.min(50,counts[i]+d));drawOrder()};return b};
+  row.append(label,step('−',-1,'کم کردن'),out,step('+',1,'زیاد کردن'));$('items').append(row);
+  return out;
+});
+function drawOrder(){
+  outputs.forEach((o,i)=>o.textContent=fa(counts[i]));
+  $('sendServe').textContent=order()?'بفرست: '+order():'تعداد را انتخاب کنید';
+}
+drawOrder();
+$('sendServe').onclick=async()=>{
+  const what=order(), who=$('guest').value.trim();
+  if(!what){show('اول تعداد را انتخاب کنید','bad');return}
+  if(await send(false,what+(who?' - برای '+who:''),SERVE,'coffee')){counts.fill(0);$('guest').value='';drawOrder();$('serve').open=false}
+};
 
 // ---- receiving ----
 const seenKey='seen-'+inTopic;
@@ -147,7 +182,7 @@ function receive(m){
   if(url&&url.startsWith(SERVER+'/file/')){
     show(up?'🎙 پیام صوتی از پایین':'🎙 پیام صوتی از بالا','ok');
     queue.push(url);playNext();
-  }else show(up&&m.title!=='پیام از پایین'?m.title||text:text,'ok');
+  }else show(!up||m.title==='پیام از پایین'?text:m.title===SERVE?'☕ '+SERVE+': '+text:m.title||text,'ok');
 }
 function offerReplies(m){
   const id=String(((m.actions||[])[0]||{}).body||'').split(':')[0];
